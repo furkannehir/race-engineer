@@ -311,3 +311,83 @@ def test_release_is_blocked_until_every_distribution_review_is_recorded(tmp_path
     record.write_text(json.dumps({**cleared, "cuda_runtime_terms_reviewed": False}), "utf-8")
     assert check_release_clearance.main(record) == 1
     assert "cuda_runtime_terms_reviewed" in capsys.readouterr().out
+
+
+def _fake_installed(root: Path, artifact: Artifact) -> None:
+    """Leave the files and marker that artifact_installed accepts, without downloading."""
+    folder = root / artifact.destination
+    folder.mkdir(parents=True, exist_ok=True)
+    assert artifact.required is not None
+    (folder / artifact.required).write_bytes(b"")
+    marker = folder / ".pitward-component.json"
+    record = json.loads(marker.read_text(encoding="utf-8")) if marker.exists() else {}
+    if artifact.overlay_of is None:
+        record.update(id=artifact.artifact_id, sha256=artifact.sha256)
+    else:
+        record.setdefault("overlays", {})[artifact.artifact_id] = artifact.sha256
+    marker.write_text(json.dumps(record), encoding="utf-8")
+
+
+def _frozen(tmp_path: Path) -> Installation:
+    return Installation.discover(
+        environ={"PITWARD_DATA_DIR": str(tmp_path / "data")},
+        executable=tmp_path / "app/Pitward.exe",
+        bundle_root=tmp_path / "app/_internal",
+        frozen=True,
+    )
+
+
+def _nvidia(tmp_path: Path) -> dict[str, str]:
+    (tmp_path / "Windows/System32").mkdir(parents=True)
+    (tmp_path / "Windows/System32/nvcuda.dll").write_bytes(b"")
+    return {"SystemRoot": str(tmp_path / "Windows")}
+
+
+def test_installed_build_uses_the_cuda_runtime_once_installed_and_keeps_cpu_fallback(tmp_path):
+    layout = _frozen(tmp_path)
+    gpu = [a for a in load_manifest()[1] if a.optional == "nvidia"]
+    for artifact in gpu:
+        _fake_installed(layout.components_root, artifact)
+    config = layout.apply_to(load_config(ROOT / "config/default.toml", environ={}))
+    runtime = config.conversation.runtime
+    assert runtime.mode == "gpu"
+    assert runtime.accelerated_executable_path == (
+        layout.components_root / "conversation/llama-b12088-cuda-12.4/llama-server.exe"
+    )
+    assert (runtime.accelerated_backend, runtime.device) == ("cuda", "CUDA0")
+    assert runtime.fallback_to_cpu is True
+    assert runtime.cpu_executable_path.parent.name == "llama-b12088-cpu"
+
+
+def test_installed_build_stays_on_cpu_until_the_whole_cuda_runtime_is_present(tmp_path):
+    layout = _frozen(tmp_path)
+    base = next(a for a in load_manifest()[1] if a.artifact_id == "llama-cpp-cuda-12.4-b12088")
+    _fake_installed(layout.components_root, base)
+    config = layout.apply_to(load_config(ROOT / "config/default.toml", environ={}))
+    runtime = config.conversation.runtime
+    assert runtime.mode == "cpu" and runtime.accelerated_executable_path is None
+    assert not any("cuda" in str(path) for path in layout.missing_required_components(config))
+
+
+def test_chosen_gpu_runtime_is_required_before_a_session_starts(tmp_path):
+    layout = _frozen(tmp_path)
+    for artifact in (a for a in load_manifest()[1] if a.optional == "nvidia"):
+        _fake_installed(layout.components_root, artifact)
+    config = layout.apply_to(load_config(ROOT / "config/default.toml", environ={}))
+    executable = config.conversation.runtime.accelerated_executable_path
+    assert executable is not None and executable not in layout.missing_required_components(config)
+    executable.unlink()
+    assert executable in layout.missing_required_components(config)
+
+
+def test_missing_gpu_components_are_offered_only_on_nvidia_machines(tmp_path):
+    layout = _frozen(tmp_path)
+    nvidia = _nvidia(tmp_path)
+    gpu = tuple(a for a in load_manifest()[1] if a.optional == "nvidia")
+    assert layout.missing_gpu_components(nvidia) == gpu
+    assert layout.missing_gpu_components({"SystemRoot": str(tmp_path / "none")}) == ()
+    for artifact in gpu:
+        _fake_installed(layout.components_root, artifact)
+    assert layout.missing_gpu_components(nvidia) == ()
+    source = Installation.discover(environ={}, cwd=tmp_path, frozen=False)
+    assert source.missing_gpu_components(nvidia) == ()
