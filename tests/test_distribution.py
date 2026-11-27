@@ -1,10 +1,15 @@
 import hashlib
 import json
 import re
+import shutil
+import zipfile
 from pathlib import Path
 
+import pytest
+
+from race_engineer import components
 from race_engineer.build_identity import read_build_identity
-from race_engineer.components import load_manifest
+from race_engineer.components import Artifact, artifact_installed, install, load_manifest
 from race_engineer.config import load_config
 from race_engineer.installation import Installation
 from race_engineer.version import __version__
@@ -130,3 +135,107 @@ def test_default_packaged_model_and_runtime_match_the_verified_installer_manifes
     assert (model.sha256, model.size) == (MODEL.sha256, MODEL.size)
     assert (cpu.sha256, cpu.size) == (CPU[0].sha256, CPU[0].size)
     assert model.license == "Apache-2.0"
+
+
+def _zip(path: Path, files: dict[str, bytes]) -> Path:
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, body in files.items():
+            archive.writestr(name, body)
+    return path
+
+
+def _artifact(archive: Path, artifact_id: str, required: str, overlay_of: str | None = None):
+    return Artifact(
+        artifact_id=artifact_id,
+        kind="zip",
+        url=f"https://example.invalid/{archive.name}",
+        sha256=hashlib.sha256(archive.read_bytes()).hexdigest(),
+        size=archive.stat().st_size,
+        destination=Path("conversation/llama-cuda"),
+        license="MIT",
+        required=Path(required),
+        overlay_of=overlay_of,
+    )
+
+
+def _serve(monkeypatch, archives: dict[str, Path]) -> None:
+    def download(artifact: Artifact, target: Path) -> Path:
+        copy = target.with_name(target.name + ".partial")
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(archives[artifact.artifact_id], copy)
+        return copy
+
+    monkeypatch.setattr(components, "_download", download)
+
+
+def _cuda_pair(tmp_path: Path, shared: bytes = b"same") -> tuple[Artifact, Artifact, dict]:
+    base_zip = _zip(tmp_path / "llama.zip", {"llama-server.exe": b"exe", "LICENSE": b"same"})
+    overlay_zip = _zip(tmp_path / "cudart.zip", {"cudart64_13.dll": b"dll", "LICENSE": shared})
+    base = _artifact(base_zip, "llama-cuda", "llama-server.exe")
+    overlay = _artifact(overlay_zip, "cudart", "cudart64_13.dll", overlay_of="llama-cuda")
+    return base, overlay, {"llama-cuda": base_zip, "cudart": overlay_zip}
+
+
+def test_overlay_extracts_into_the_base_folder_and_records_both_hashes(tmp_path, monkeypatch):
+    base, overlay, archives = _cuda_pair(tmp_path)
+    _serve(monkeypatch, archives)
+    root = tmp_path / "components"
+    install(root, (base, overlay))
+    folder = root / "conversation/llama-cuda"
+    assert (folder / "llama-server.exe").read_bytes() == b"exe"
+    assert (folder / "cudart64_13.dll").read_bytes() == b"dll"
+    marker = json.loads((folder / ".pitward-component.json").read_text(encoding="utf-8"))
+    assert marker == {
+        "id": "llama-cuda", "sha256": base.sha256, "overlays": {"cudart": overlay.sha256},
+    }
+    assert artifact_installed(root, base) and artifact_installed(root, overlay)
+    assert not list(folder.rglob("*.partial"))
+
+
+def test_overlay_never_replaces_a_different_existing_file(tmp_path, monkeypatch):
+    base, overlay, archives = _cuda_pair(tmp_path, shared=b"different")
+    _serve(monkeypatch, archives)
+    root = tmp_path / "components"
+    with pytest.raises(RuntimeError, match="overlay_conflict:cudart"):
+        install(root, (base, overlay))
+    assert (root / "conversation/llama-cuda/LICENSE").read_bytes() == b"same"
+    assert artifact_installed(root, base) and not artifact_installed(root, overlay)
+
+
+def test_reinstalled_base_drops_the_overlay_record(tmp_path, monkeypatch):
+    base, overlay, archives = _cuda_pair(tmp_path)
+    _serve(monkeypatch, archives)
+    root = tmp_path / "components"
+    install(root, (base, overlay))
+    marker = root / "conversation/llama-cuda/.pitward-component.json"
+    marker.write_text(json.dumps({"id": "llama-cuda", "sha256": "0" * 64}), encoding="utf-8")
+    assert not artifact_installed(root, base) and not artifact_installed(root, overlay)
+    install(root, (base, overlay))
+    assert artifact_installed(root, base) and artifact_installed(root, overlay)
+
+
+def test_overlay_without_its_base_folder_fails_closed(tmp_path, monkeypatch):
+    _, overlay, archives = _cuda_pair(tmp_path)
+    _serve(monkeypatch, archives)
+    with pytest.raises(RuntimeError, match="overlay_base_missing:cudart"):
+        install(tmp_path / "components", (overlay,))
+
+
+@pytest.mark.parametrize("name", ["../escape.dll", ".pitward-component.json"])
+def test_overlay_rejects_escaping_paths_and_marker_overwrites(tmp_path, monkeypatch, name):
+    base, _, archives = _cuda_pair(tmp_path)
+    bad_zip = _zip(tmp_path / "bad.zip", {"cudart64_13.dll": b"dll", name: b"x"})
+    bad = _artifact(bad_zip, "cudart", "cudart64_13.dll", overlay_of="llama-cuda")
+    _serve(monkeypatch, {**archives, "cudart": bad_zip})
+    with pytest.raises(RuntimeError, match="unsafe_archive_path:cudart"):
+        install(tmp_path / "components", (base, bad))
+    assert not (tmp_path / "components/conversation/escape.dll").exists()
+
+
+def test_manifest_rejects_an_overlay_without_an_earlier_matching_base(tmp_path):
+    base, overlay, _ = _cuda_pair(tmp_path)
+    moved = Artifact(**{**overlay.__dict__, "destination": Path("elsewhere")})
+    for artifacts in ((overlay, base), (base, moved)):
+        with pytest.raises(ValueError, match="invalid_overlay:cudart"):
+            components._check_overlays(artifacts)
+    components._check_overlays((base, overlay))
