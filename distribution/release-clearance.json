@@ -2,6 +2,7 @@
   "schema_version": "pitward-release-clearance.v1",
   "radio_cue_source_cleared": true,
   "speech_model_distribution_reviewed": true,
+  "cuda_runtime_terms_reviewed": false,
   "review_record": "distribution/REVIEW-MINISTRAL.md",
   "reviewed_on": "2026-11-18"
 }

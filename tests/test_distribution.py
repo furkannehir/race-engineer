@@ -299,3 +299,15 @@ def test_manifest_ships_the_cuda_12_4_runtime_for_nvidia_machines_only() -> None
     assert cudart.overlay_of == runtime.artifact_id and runtime.overlay_of is None
     assert all("/releases/download/b12088/" in a.url and "cuda-12.4-x64" in a.url for a in gpu)
     assert cudart.license == "NVIDIA CUDA Toolkit EULA"
+
+
+def test_release_is_blocked_until_every_distribution_review_is_recorded(tmp_path, capsys):
+    from scripts import check_release_clearance
+
+    record = tmp_path / "clearance.json"
+    cleared = {name: True for name in check_release_clearance.REQUIRED}
+    record.write_text(json.dumps(cleared), encoding="utf-8")
+    assert check_release_clearance.main(record) == 0
+    record.write_text(json.dumps({**cleared, "cuda_runtime_terms_reviewed": False}), "utf-8")
+    assert check_release_clearance.main(record) == 1
+    assert "cuda_runtime_terms_reviewed" in capsys.readouterr().out
