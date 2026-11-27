@@ -30,6 +30,8 @@ class Artifact:
     # A zip that extracts into another zip artifact's folder, such as cudart DLLs
     # beside llama-server.exe. Shared files must be identical.
     overlay_of: str | None = None
+    # "nvidia": download only where an NVIDIA driver is installed.
+    optional: Literal["nvidia"] | None = None
 
 
 def component_root(environ: dict[str, str] | None = None) -> Path:
@@ -59,9 +61,13 @@ def load_manifest() -> tuple[str, tuple[Artifact, ...]]:
             license=item["license"],
             required=Path(item["required"]) if item.get("required") else None,
             overlay_of=item.get("overlay_of"),
+            optional=item.get("optional"),
         )
         for item in raw["artifacts"]
     )
+    for artifact in artifacts:
+        if artifact.optional not in (None, "nvidia"):
+            raise ValueError(f"unknown_optional_condition:{artifact.artifact_id}")
     _check_overlays(artifacts)
     return str(raw["component_set"]), artifacts
 
@@ -78,9 +84,25 @@ def _check_overlays(artifacts: tuple[Artifact, ...]) -> None:
                 or artifact.kind != "zip"
                 or artifact.required is None
                 or artifact.destination != base.destination
+                or artifact.optional != base.optional
             ):
                 raise ValueError(f"invalid_overlay:{artifact.artifact_id}")
         seen[artifact.artifact_id] = artifact
+
+
+def nvidia_driver_present(environ: dict[str, str] | None = None) -> bool:
+    """Whether the NVIDIA driver's CUDA library is installed.
+
+    A leftover DLL after a GPU swap passes this check; the CPU fallback covers that.
+    """
+    env = os.environ if environ is None else environ
+    system_root = env.get("SystemRoot") or env.get("SYSTEMROOT") or r"C:\Windows"
+    return (Path(system_root) / "System32" / "nvcuda.dll").is_file()
+
+
+def applicable(artifacts: tuple[Artifact, ...], *, nvidia: bool) -> tuple[Artifact, ...]:
+    """The artifacts this machine should have."""
+    return tuple(a for a in artifacts if a.optional is None or (a.optional == "nvidia" and nvidia))
 
 
 def digest(path: Path) -> str:
@@ -286,6 +308,11 @@ def main() -> int:
     component_set, artifacts = load_manifest()
     root = (args.root.resolve() if args.root else component_root())
     print(f"Pitward component set {component_set}")
+    selected = applicable(artifacts, nvidia=nvidia_driver_present())
+    skipped = sum(a.size for a in artifacts if a not in selected)
+    if skipped:
+        print(f"No NVIDIA driver found; skipping {skipped / 1_000_000:.0f} MB of GPU components")
+    artifacts = selected
     if args.command == "install":
         if not args.accept_third_party_licenses:
             print(

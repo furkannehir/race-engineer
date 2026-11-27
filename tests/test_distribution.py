@@ -239,3 +239,48 @@ def test_manifest_rejects_an_overlay_without_an_earlier_matching_base(tmp_path):
         with pytest.raises(ValueError, match="invalid_overlay:cudart"):
             components._check_overlays(artifacts)
     components._check_overlays((base, overlay))
+
+
+def test_nvidia_detection_looks_for_the_driver_cuda_library(tmp_path):
+    assert not components.nvidia_driver_present({"SystemRoot": str(tmp_path)})
+    (tmp_path / "System32").mkdir()
+    (tmp_path / "System32/nvcuda.dll").write_bytes(b"")
+    assert components.nvidia_driver_present({"SystemRoot": str(tmp_path)})
+
+
+def test_gpu_components_are_selected_only_with_an_nvidia_driver(tmp_path):
+    base, overlay, _ = _cuda_pair(tmp_path)
+    gpu = tuple(
+        Artifact(**{**artifact.__dict__, "optional": "nvidia"}) for artifact in (base, overlay)
+    )
+    model = Artifact(**{**base.__dict__, "artifact_id": "model", "destination": Path("m")})
+    everything = (model, *gpu)
+    assert components.applicable(everything, nvidia=False) == (model,)
+    assert components.applicable(everything, nvidia=True) == everything
+
+
+def test_overlay_must_share_its_base_download_condition(tmp_path):
+    base, overlay, _ = _cuda_pair(tmp_path)
+    gpu_only = Artifact(**{**overlay.__dict__, "optional": "nvidia"})
+    with pytest.raises(ValueError, match="invalid_overlay:cudart"):
+        components._check_overlays((base, gpu_only))
+
+
+def test_installer_skips_gpu_components_without_an_nvidia_driver(tmp_path, monkeypatch, capsys):
+    base, overlay, archives = _cuda_pair(tmp_path)
+    gpu = tuple(
+        Artifact(**{**artifact.__dict__, "optional": "nvidia"}) for artifact in (base, overlay)
+    )
+    _serve(monkeypatch, archives)
+    monkeypatch.setattr(components, "load_manifest", lambda: ("5", gpu))
+    monkeypatch.setattr(components, "nvidia_driver_present", lambda: False)
+    root = tmp_path / "components"
+    monkeypatch.setattr(
+        "sys.argv", ["PitwardComponents", "install", "--accept-third-party-licenses",
+                     "--root", str(root)],
+    )
+    assert components.main() == 0
+    assert not (root / "conversation").exists()
+    assert "skipping 0 MB of GPU components" in capsys.readouterr().out
+    monkeypatch.setattr("sys.argv", ["PitwardComponents", "status", "--root", str(root)])
+    assert components.main() == 0
