@@ -376,6 +376,76 @@ def test_packaged_first_launch_requires_local_component_setup(app, tmp_path):
     panel.close()
 
 
+
+def installed_panel(app, tmp_path, monkeypatch, *, nvidia):
+    """A packaged panel whose required components exist; GPU parts are not installed."""
+    monkeypatch.setattr("race_engineer.components.nvidia_driver_present", lambda *_: nvidia)
+    monkeypatch.setattr(
+        "race_engineer.components.artifact_installed", lambda _root, a, **_: a.optional is None
+    )
+    installation = Installation.discover(
+        environ={"PITWARD_DATA_DIR": str(tmp_path / "data")},
+        executable=tmp_path / "program/Pitward.exe",
+        bundle_root=ROOT,
+        frozen=True,
+    )
+    config = installation.apply_to(panel_app.load_config(ROOT / "config/default.toml"))
+    for path in installation.missing_required_components(config):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    panel = RadioDesk(
+        installation.install_root,
+        ROOT / "config/default.toml",
+        installation.settings_path,
+        devices=([], []),
+        installation=installation,
+    )
+    panel.show()
+    app.processEvents()
+    return panel
+
+
+def test_nvidia_machine_is_offered_gpu_parts_without_blocking_start(app, tmp_path, monkeypatch):
+    panel = installed_panel(app, tmp_path, monkeypatch, nvidia=True)
+    assert panel.start_button.isEnabled()
+    assert panel.setup_components.isVisible()
+    assert panel.setup_components.text() == "Download GPU acceleration"
+    assert "NVIDIA GPU found" in panel.notice.text() and "0.7 GB" in panel.notice.text()
+    message = panel._setup_message()
+    assert "about 0.7 GB" in message and "NVIDIA's CUDA Toolkit license" in message
+    assert "Apache 2.0" not in message
+    panel.close()
+
+
+def test_machine_without_nvidia_sees_no_gpu_offer(app, tmp_path, monkeypatch):
+    panel = installed_panel(app, tmp_path, monkeypatch, nvidia=False)
+    assert panel.start_button.isEnabled() and not panel.setup_components.isVisible()
+    assert "NVIDIA" not in panel.notice.text()
+    panel.close()
+
+
+def test_first_setup_on_nvidia_lists_every_term_and_the_full_download(app, tmp_path, monkeypatch):
+    monkeypatch.setattr("race_engineer.components.nvidia_driver_present", lambda *_: True)
+    installation = Installation.discover(
+        environ={"PITWARD_DATA_DIR": str(tmp_path / "data")},
+        executable=tmp_path / "program/Pitward.exe",
+        bundle_root=ROOT,
+        frozen=True,
+    )
+    panel = RadioDesk(
+        installation.install_root,
+        ROOT / "config/default.toml",
+        installation.settings_path,
+        devices=([], []),
+        installation=installation,
+    )
+    message = panel._setup_message()
+    assert "about 7.6 GB" in message
+    assert "Apache 2.0" in message and "NVIDIA's CUDA Toolkit license" in message
+    assert panel.setup_components.text() == "Set up local AI components"
+    assert not panel.start_button.isEnabled()
+    panel.close()
+
 @pytest.fixture
 def component_setup(app, tmp_path, monkeypatch):
     installation = Installation.discover(

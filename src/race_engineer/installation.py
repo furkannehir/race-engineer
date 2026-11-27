@@ -82,6 +82,19 @@ class Installation:
             if a.optional == "nvidia" and a.destination.parts[:1] == ("conversation",)
         )
 
+    def pending_downloads(
+        self, environ: dict[str, str] | None = None
+    ) -> tuple[components.Artifact, ...]:
+        """Manifest artifacts this machine should have but doesn't, in download order."""
+        if not self.frozen:
+            return ()
+        _, artifacts = components.load_manifest()
+        nvidia = components.nvidia_driver_present(environ)
+        return tuple(
+            a for a in components.applicable(artifacts, nvidia=nvidia)
+            if not components.artifact_installed(self.components_root, a)
+        )
+
     def missing_gpu_components(
         self, environ: dict[str, str] | None = None
     ) -> tuple[components.Artifact, ...]:
@@ -89,13 +102,7 @@ class Installation:
 
         They never block a session: without them the engineer runs on CPU.
         """
-        if not self.frozen or not components.nvidia_driver_present(environ):
-            return ()
-        _, artifacts = components.load_manifest()
-        return tuple(
-            a for a in artifacts
-            if a.optional == "nvidia" and not components.artifact_installed(self.components_root, a)
-        )
+        return tuple(a for a in self.pending_downloads(environ) if a.optional == "nvidia")
 
     def apply_to(self, config: AppConfig) -> AppConfig:
         """Resolve packaged runtime and writable paths without changing source-mode config."""

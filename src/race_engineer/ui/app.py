@@ -44,6 +44,7 @@ from PySide6.QtWidgets import (
 
 from race_engineer.application.control import LiveControl
 from race_engineer.build_identity import read_build_identity
+from race_engineer.components import Artifact
 from race_engineer.config import AppConfig, PttBindingConfig, load_config
 from race_engineer.core.contracts import PreferenceCommand
 from race_engineer.core.enums import PreferenceScope, PreferenceSource
@@ -129,6 +130,10 @@ QCheckBox::indicator { width: 18px; height: 18px; }
 QCheckBox::indicator:unchecked { background: #1d242a; border: 1px solid #83909c;
     border-radius: 2px; }
 """
+
+
+def _gigabytes(artifacts: tuple[Artifact, ...]) -> str:
+    return f"{sum(a.size for a in artifacts) / 1e9:.1f} GB"
 
 
 def label(text: str, role: str = "") -> QLabel:
@@ -453,6 +458,8 @@ class RadioDesk(QWidget):
         self._missing_components = (
             installation.missing_required_components(self.config) if installation else ()
         )
+        # Optional GPU parts never block Start; the CPU runtime works without them.
+        self._missing_gpu = installation.missing_gpu_components() if installation else ()
         self.settings = PanelSettings.from_config(self.config)
         loaded_legacy: CommunicationPreferences | None = None
         self._settings_error = ""
@@ -542,6 +549,11 @@ class RadioDesk(QWidget):
         elif self._missing_components:
             self.notice.setText(
                 "Local AI components are not installed yet. Complete setup before starting."
+            )
+        elif self._missing_gpu and not preview:
+            self.notice.setText(
+                f"NVIDIA GPU found. Download GPU acceleration "
+                f"({_gigabytes(self._missing_gpu)}) for faster replies, or start now on CPU."
             )
         if preview:
             self._telemetry_ready = self._models_ready = True
@@ -687,9 +699,9 @@ class RadioDesk(QWidget):
         self.notice.setWordWrap(True)
         self.notice.setAccessibleName("Session status message")
         right.addWidget(self.notice)
-        self.setup_components = QPushButton("Set up local AI components")
+        self.setup_components = QPushButton()
         self.setup_components.setProperty("role", "primary")
-        self.setup_components.setVisible(bool(self._missing_components))
+        self._show_setup_button()
         right.addWidget(self.setup_components, 0, Qt.AlignmentFlag.AlignLeft)
         right.addStretch(1)
         main.addLayout(right, 6)
@@ -1154,6 +1166,41 @@ class RadioDesk(QWidget):
             self._update_worker.cancelled = True
             self._update_worker.requestInterruption()
 
+    def _show_setup_button(self) -> None:
+        self.setup_components.setText(
+            "Download GPU acceleration"
+            if self._missing_gpu and not self._missing_components
+            else "Set up local AI components"
+        )
+        self.setup_components.setVisible(
+            bool(self._missing_components or self._missing_gpu) and not self.preview
+        )
+
+    def _setup_message(self) -> str:
+        assert self.installation is not None
+        pending = self.installation.pending_downloads()
+        terms = []
+        if any(a.optional is None for a in pending):
+            terms.append(
+                "Ministral and Qwen3-ASR use Apache 2.0 terms. Chatterbox and its built-in "
+                "multilingual voice use MIT terms."
+            )
+        if any(a.optional == "nvidia" for a in pending):
+            terms.append(
+                "The GPU runtime includes NVIDIA CUDA libraries under NVIDIA's CUDA Toolkit "
+                "license terms."
+            )
+        return (
+            f"Pitward will download about {_gigabytes(pending)} of pinned local AI "
+            "components.\n\n"
+            + " ".join(terms)
+            + " Full notices are included with Pitward.\n\n"
+            "Pitward will restart automatically after successful setup.\n\n"
+            "Existing verified components are reused. The obsolete managed model is "
+            "removed only after its replacement loads successfully.\n\n"
+            "Continue with the download?"
+        )
+
     def _setup_local_components(self) -> None:
         if (
             self.preview
@@ -1171,15 +1218,7 @@ class RadioDesk(QWidget):
         answer = QMessageBox.question(
             self,
             "Set up local AI components?",
-            "Pitward will download about 7.0 GB of pinned local models "
-            "and a CPU llama.cpp runtime.\n\n"
-            "Ministral and Qwen3-ASR use Apache 2.0 terms. "
-            "Chatterbox and its built-in "
-            "multilingual voice use MIT terms. Full notices are included with "
-            "Pitward.\n\nPitward will restart automatically after successful setup.\n\n"
-            "Existing verified components are reused. The obsolete managed model is "
-            "removed only after its replacement loads successfully.\n\n"
-            "Continue with the download?",
+            self._setup_message(),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -1228,7 +1267,8 @@ class RadioDesk(QWidget):
             return
         assert self.installation is not None
         self._missing_components = self.installation.missing_required_components(self.config)
-        self.setup_components.setVisible(bool(self._missing_components))
+        self._missing_gpu = self.installation.missing_gpu_components()
+        self._show_setup_button()
         self._render()
         if self._missing_components:
             self.notice.setText(
