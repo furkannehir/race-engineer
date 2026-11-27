@@ -86,7 +86,7 @@ def test_build_identity_requires_matching_version_and_valid_commit(tmp_path: Pat
 def test_component_manifest_is_unique_pinned_and_confined() -> None:
     component_set, artifacts = load_manifest()
     ids = [artifact.artifact_id for artifact in artifacts]
-    assert component_set == "4" and len(ids) == len(set(ids))
+    assert component_set == "5" and len(ids) == len(set(ids))
     assert not any(name.startswith("piper-") for name in ids)
     assert sum(artifact.size for artifact in artifacts) > 4_000_000_000
     for artifact in artifacts:
@@ -101,7 +101,9 @@ def test_download_dashboard_matches_the_prepared_release_components() -> None:
     release = json.loads(dashboard.read_text(encoding="utf-8"))
     assert release["version"] == __version__
     assert release["repository"] == "furkannehir/race-engineer"
-    assert release["componentBytes"] == sum(a.size for a in load_manifest()[1])
+    # The site shows the download every machine gets; NVIDIA machines add the GPU parts.
+    always = components.applicable(load_manifest()[1], nvidia=False)
+    assert release["componentBytes"] == sum(a.size for a in always)
 
 
 def test_release_license_copies_match_the_recorded_upstream_texts() -> None:
@@ -284,3 +286,16 @@ def test_installer_skips_gpu_components_without_an_nvidia_driver(tmp_path, monke
     assert "skipping 0 MB of GPU components" in capsys.readouterr().out
     monkeypatch.setattr("sys.argv", ["PitwardComponents", "status", "--root", str(root)])
     assert components.main() == 0
+
+
+def test_manifest_ships_the_cuda_12_4_runtime_for_nvidia_machines_only() -> None:
+    _, artifacts = load_manifest()
+    gpu = [a for a in artifacts if a.optional == "nvidia"]
+    assert [a.artifact_id for a in gpu] == ["llama-cpp-cuda-12.4-b12088", "cudart-cuda-12.4-b12088"]
+    runtime, cudart = gpu
+    assert runtime.destination == cudart.destination == Path("conversation/llama-b12088-cuda-12.4")
+    assert runtime.required == Path("llama-server.exe")
+    assert cudart.required == Path("cudart64_12.dll")
+    assert cudart.overlay_of == runtime.artifact_id and runtime.overlay_of is None
+    assert all("/releases/download/b12088/" in a.url and "cuda-12.4-x64" in a.url for a in gpu)
+    assert cudart.license == "NVIDIA CUDA Toolkit EULA"
