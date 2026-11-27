@@ -681,3 +681,25 @@ def test_restart_handoff_releases_lock_and_preserves_launch_paths(
     finally:
         logger.removeHandler(handler)
         logger.setLevel(old_level)
+
+
+def test_ready_models_show_whether_replies_run_on_gpu_or_cpu(panel):
+    panel._status("compute", "gpu:cuda")
+    panel._status("models", "ready")
+    assert panel.models.text.text() == "Local speech ready · replies on GPU"
+    assert "GPU unavailable" not in panel.notice.text()
+    panel._status("compute", "cpu:cpu")
+    assert panel.models.text.text() == "Local speech ready · replies on CPU"
+
+
+@pytest.mark.parametrize(
+    ("reason", "driver_hint"),
+    [("runtime_probe_failed", True), ("no_gpu_device", True), ("model_startup_failed", False)],
+)
+def test_cpu_fallback_keeps_its_notice_after_the_cpu_server_starts(panel, reason, driver_hint):
+    panel._status("compute", f"cpu:{reason}")
+    panel._status("compute", "cpu:cpu")
+    panel._status("models", "ready")
+    assert "GPU unavailable, using CPU; replies will be slower." in panel.notice.text()
+    assert ("NVIDIA driver" in panel.notice.text()) is driver_hint
+    assert panel.models.text.text().endswith("replies on CPU")

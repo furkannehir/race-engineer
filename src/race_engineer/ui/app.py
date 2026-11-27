@@ -132,6 +132,10 @@ QCheckBox::indicator:unchecked { background: #1d242a; border: 1px solid #83909c;
 """
 
 
+# Probe results that on an NVIDIA machine usually mean the driver is too old for the build.
+_DRIVER_REASONS = frozenset({"runtime_probe_failed", "no_gpu_device"})
+
+
 def _gigabytes(artifacts: tuple[Artifact, ...]) -> str:
     return f"{sum(a.size for a in artifacts) / 1e9:.1f} GB"
 
@@ -530,6 +534,7 @@ class RadioDesk(QWidget):
         self._phase = "stopped"
         self._speaking = False
         self._preparing_speech = False
+        self._compute = ""
         self._mode = "engineer"
         self._failed = False
         self.setWindowTitle(PRODUCT_NAME + (" — Design preview" if preview else ""))
@@ -1334,6 +1339,7 @@ class RadioDesk(QWidget):
         self._phase = "starting"
         self._telemetry_ready = self._models_ready = self._speaking = False
         self._preparing_speech = False
+        self._compute = ""
         self.notice.setText("Do not run another live engineer alongside this panel.")
         self.worker = EngineWorker(
             self.root,
@@ -1380,7 +1386,22 @@ class RadioDesk(QWidget):
             self._preparing_speech = value == "preparing"
         elif topic == "notice":
             self.notice.setText(value)
+        elif topic == "compute":
+            self._compute_changed(value)
         self._render()
+
+    def _compute_changed(self, value: str) -> None:
+        mode, _, reason = value.partition(":")
+        self._compute = mode
+        if mode == "cpu" and reason not in ("", "cpu"):
+            # A fallback reason arrives before the CPU server is ready. Keep the
+            # notice: the later "cpu:cpu" only says the CPU server started.
+            hint = (
+                " Updating the NVIDIA driver may fix this."
+                if reason in _DRIVER_REASONS
+                else ""
+            )
+            self.notice.setText(f"GPU unavailable, using CPU; replies will be slower.{hint}")
 
     def _error(self, message: str) -> None:
         self._failed = True
@@ -1394,6 +1415,7 @@ class RadioDesk(QWidget):
         self._models_failed = False
         self._telemetry_ready = self._models_ready = self._speaking = False
         self._preparing_speech = False
+        self._compute = ""
         self._render()
         if self._quitting:
             self.close()
@@ -1452,10 +1474,11 @@ class RadioDesk(QWidget):
             "iRacing connected" if self._telemetry_ready else "iRacing not connected",
             self._telemetry_ready,
         )
+        compute = {"gpu": " · replies on GPU", "cpu": " · replies on CPU"}.get(self._compute, "")
         self.models.update_status(
             "Local speech unavailable"
             if self._models_failed
-            else "Local speech ready"
+            else f"Local speech ready{compute}"
             if self._models_ready
             else "Local speech not ready",
             self._models_ready,
