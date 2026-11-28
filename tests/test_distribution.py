@@ -1,4 +1,5 @@
 import hashlib
+import io
 import json
 import re
 import shutil
@@ -90,7 +91,7 @@ def test_component_manifest_is_unique_pinned_and_confined() -> None:
     assert not any(name.startswith("piper-") for name in ids)
     assert sum(artifact.size for artifact in artifacts) > 4_000_000_000
     for artifact in artifacts:
-        assert artifact.url.startswith("https://")
+        assert all(part.url.startswith("https://") for part in artifact.sources)
         assert re.fullmatch(r"[0-9a-f]{64}", artifact.sha256)
         assert artifact.size > 0 and not artifact.destination.is_absolute()
         assert ".." not in artifact.destination.parts
@@ -241,6 +242,119 @@ def test_manifest_rejects_an_overlay_without_an_earlier_matching_base(tmp_path):
         with pytest.raises(ValueError, match="invalid_overlay:cudart"):
             components._check_overlays(artifacts)
     components._check_overlays((base, overlay))
+
+
+class _Response(io.BytesIO):
+    status = 200
+
+
+class _Server:
+    """Serves byte bodies by URL, honoring Range unless told not to."""
+
+    def __init__(self, bodies: dict[str, bytes], *, ranges: bool = True) -> None:
+        self.bodies = bodies
+        self.ranges = ranges
+        self.requests: list[tuple[str, str | None]] = []
+
+    def __call__(self, request, timeout):
+        wanted = request.get_header("Range")
+        self.requests.append((request.full_url, wanted))
+        body = self.bodies[request.full_url]
+        partial = bool(wanted) and self.ranges
+        if partial:
+            body = body[int(wanted.removeprefix("bytes=").removesuffix("-")):]
+        response = _Response(body)
+        response.status = 206 if partial else 200
+        return response
+
+
+def _split(monkeypatch, *, ranges: bool = True) -> tuple[Artifact, bytes, _Server]:
+    bodies = {"https://host.invalid/v.001": b"abcdef", "https://host.invalid/v.002": b"ghij"}
+    whole = b"".join(bodies.values())
+    artifact = Artifact(
+        artifact_id="voice", kind="file", url="", sha256=hashlib.sha256(whole).hexdigest(),
+        size=len(whole), destination=Path("voice.bin"), license="MIT",
+        parts=tuple(components.Part(url, len(body)) for url, body in bodies.items()),
+    )
+    server = _Server(bodies, ranges=ranges)
+    monkeypatch.setattr(components.urllib.request, "urlopen", server)
+    return artifact, whole, server
+
+
+def test_split_download_joins_its_parts_and_checks_the_whole(tmp_path, monkeypatch):
+    artifact, whole, server = _split(monkeypatch)
+    install(tmp_path, (artifact,))
+    assert (tmp_path / "voice.bin").read_bytes() == whole
+    assert [wanted for _, wanted in server.requests] == [None, None]
+    assert artifact_installed(tmp_path, artifact, hash_content=True)
+
+
+@pytest.mark.parametrize(
+    ("have", "expected"),
+    [
+        (4, [("v.001", "bytes=4-"), ("v.002", None)]),
+        (6, [("v.002", None)]),
+        (8, [("v.002", "bytes=2-")]),
+    ],
+)
+def test_split_download_resumes_inside_the_interrupted_part(
+    tmp_path, monkeypatch, have, expected
+):
+    artifact, whole, server = _split(monkeypatch)
+    partial = tmp_path / ".downloads/voice.partial"
+    partial.parent.mkdir()
+    partial.write_bytes(whole[:have])
+    install(tmp_path, (artifact,))
+    assert (tmp_path / "voice.bin").read_bytes() == whole
+    assert [(url.rsplit("/", 1)[-1], wanted) for url, wanted in server.requests] == expected
+
+
+def test_split_download_restarts_only_the_current_part_without_range_support(
+    tmp_path, monkeypatch
+):
+    artifact, whole, server = _split(monkeypatch, ranges=False)
+    partial = tmp_path / ".downloads/voice.partial"
+    partial.parent.mkdir()
+    partial.write_bytes(whole[:8])
+    install(tmp_path, (artifact,))
+    assert (tmp_path / "voice.bin").read_bytes() == whole
+    assert {url for url, _ in server.requests} == {"https://host.invalid/v.002"}
+
+
+def test_short_part_stops_the_download_and_resumes_next_time(tmp_path, monkeypatch):
+    artifact, whole, server = _split(monkeypatch)
+    server.bodies["https://host.invalid/v.001"] = b"abc"
+    with pytest.raises(RuntimeError, match="download_incomplete:voice"):
+        install(tmp_path, (artifact,))
+    assert len(server.requests) == 1
+    server.bodies["https://host.invalid/v.001"] = b"abcdef"
+    install(tmp_path, (artifact,))
+    assert (tmp_path / "voice.bin").read_bytes() == whole
+
+
+def test_oversized_or_wrong_part_is_never_installed(tmp_path, monkeypatch):
+    artifact, _, server = _split(monkeypatch)
+    server.bodies["https://host.invalid/v.001"] = b"abcdefX"
+    with pytest.raises(RuntimeError, match="download_too_large:voice"):
+        install(tmp_path, (artifact,))
+    server.bodies["https://host.invalid/v.001"] = b"ABCDEF"
+    with pytest.raises(RuntimeError, match="checksum_failed:voice"):
+        install(tmp_path, (artifact,))
+    assert not (tmp_path / "voice.bin").exists()
+
+
+def test_manifest_rejects_parts_that_do_not_add_up(monkeypatch):
+    artifact, _, _ = _split(monkeypatch)
+    components._check_parts(artifact)
+    first, second = artifact.parts
+    for change in (
+        {"parts": (first,)},
+        {"url": "https://host.invalid/v"},
+        {"parts": ()},
+        {"parts": (first, second, components.Part("https://host.invalid/v.003", 0))},
+    ):
+        with pytest.raises(ValueError, match="invalid_parts:voice"):
+            components._check_parts(Artifact(**{**artifact.__dict__, **change}))
 
 
 def test_nvidia_detection_looks_for_the_driver_cuda_library(tmp_path):

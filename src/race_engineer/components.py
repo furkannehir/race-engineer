@@ -18,6 +18,14 @@ _CHUNK_SIZE = 1024 * 1024
 
 
 @dataclass(frozen=True)
+class Part:
+    """One consecutive byte range of an artifact, hosted as its own file."""
+
+    url: str
+    size: int
+
+
+@dataclass(frozen=True)
 class Artifact:
     artifact_id: str
     kind: Literal["file", "zip"]
@@ -32,6 +40,13 @@ class Artifact:
     overlay_of: str | None = None
     # "nvidia": download only where an NVIDIA driver is installed.
     optional: Literal["nvidia"] | None = None
+    # Replaces `url` for a file over the host's size limit. Concatenated in order, the
+    # parts have this artifact's `size` and `sha256`.
+    parts: tuple[Part, ...] = ()
+
+    @property
+    def sources(self) -> tuple[Part, ...]:
+        return self.parts or (Part(self.url, self.size),)
 
 
 def component_root(environ: dict[str, str] | None = None) -> Path:
@@ -54,7 +69,7 @@ def load_manifest() -> tuple[str, tuple[Artifact, ...]]:
         Artifact(
             artifact_id=item["id"],
             kind=item["kind"],
-            url=item["url"],
+            url=item.get("url", ""),
             sha256=item["sha256"],
             size=item["size"],
             destination=Path(item["destination"]),
@@ -62,14 +77,27 @@ def load_manifest() -> tuple[str, tuple[Artifact, ...]]:
             required=Path(item["required"]) if item.get("required") else None,
             overlay_of=item.get("overlay_of"),
             optional=item.get("optional"),
+            parts=tuple(Part(part["url"], part["size"]) for part in item.get("parts", ())),
         )
         for item in raw["artifacts"]
     )
     for artifact in artifacts:
         if artifact.optional not in (None, "nvidia"):
             raise ValueError(f"unknown_optional_condition:{artifact.artifact_id}")
+        _check_parts(artifact)
     _check_overlays(artifacts)
     return str(raw["component_set"]), artifacts
+
+
+def _check_parts(artifact: Artifact) -> None:
+    if bool(artifact.url) == bool(artifact.parts) or (
+        artifact.parts
+        and (
+            any(part.size <= 0 for part in artifact.parts)
+            or sum(part.size for part in artifact.parts) != artifact.size
+        )
+    ):
+        raise ValueError(f"invalid_parts:{artifact.artifact_id}")
 
 
 def _check_overlays(artifacts: tuple[Artifact, ...]) -> None:
@@ -141,6 +169,41 @@ def artifact_installed(
     return _zip_installed(root, artifact)
 
 
+def _request(url: str, offset: int) -> Any:
+    headers = {"User-Agent": "Pitward component installer"}
+    if offset:
+        headers["Range"] = f"bytes={offset}-"
+    return urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60)
+
+
+def _download_part(
+    artifact: Artifact, part: Part, temporary: Path, part_start: int, offset: int
+) -> None:
+    """Append one part to the partial file, continuing `offset` bytes into that part."""
+    response = _request(part.url, offset)
+    if offset and getattr(response, "status", None) != 206:
+        response.close()
+        offset = 0
+        response = _request(part.url, 0)
+    remaining = part.size - offset
+    last_report = 0.0
+    with response, temporary.open("ab") as output:
+        output.truncate(part_start + offset)
+        while chunk := response.read(_CHUNK_SIZE):
+            remaining -= len(chunk)
+            if remaining < 0:
+                raise RuntimeError(f"download_too_large:{artifact.artifact_id}")
+            output.write(chunk)
+            now = time.monotonic()
+            if now - last_report >= 2:
+                done = part_start + part.size - remaining
+                print(f"  {artifact.artifact_id}: {done / artifact.size:.0%}", flush=True)
+                last_report = now
+    if remaining:
+        # A later part must never be appended after a short one.
+        raise RuntimeError(f"download_incomplete:{artifact.artifact_id}")
+
+
 def _download(artifact: Artifact, target: Path) -> Path:
     temporary = target.with_name(target.name + ".partial")
     temporary.parent.mkdir(parents=True, exist_ok=True)
@@ -148,37 +211,15 @@ def _download(artifact: Artifact, target: Path) -> Path:
         if _valid_file(temporary, artifact, hash_content=True):
             return temporary
         temporary.unlink()
-    offset = temporary.stat().st_size if temporary.exists() else 0
-    request = urllib.request.Request(
-        artifact.url,
-        headers={
-            "User-Agent": "Pitward component installer",
-            **({"Range": f"bytes={offset}-"} if offset else {}),
-        },
-    )
-    response = urllib.request.urlopen(request, timeout=60)
-    if offset and getattr(response, "status", None) != 206:
-        response.close()
-        temporary.unlink()
-        offset = 0
-        request = urllib.request.Request(
-            artifact.url, headers={"User-Agent": "Pitward component installer"}
-        )
-        response = urllib.request.urlopen(request, timeout=60)
-    mode = "ab" if offset else "xb"
-    downloaded = offset
-    last_report = 0.0
-    with response, temporary.open(mode) as output:
-        while chunk := response.read(_CHUNK_SIZE):
-            output.write(chunk)
-            downloaded += len(chunk)
-            now = time.monotonic()
-            if now - last_report >= 2:
-                print(
-                    f"  {artifact.artifact_id}: {downloaded / artifact.size:.0%}",
-                    flush=True,
-                )
-                last_report = now
+    part_start = 0
+    for part in artifact.sources:
+        part_end = part_start + part.size
+        downloaded = temporary.stat().st_size if temporary.exists() else 0
+        # Everything goes into one partial file, so its length says which part, and how
+        # far into it, an interrupted download has to resume.
+        if downloaded < part_end:
+            _download_part(artifact, part, temporary, part_start, downloaded - part_start)
+        part_start = part_end
     if not _valid_file(temporary, artifact, hash_content=True):
         raise RuntimeError(f"checksum_failed:{artifact.artifact_id}")
     return temporary
@@ -275,7 +316,7 @@ def install(root: Path, artifacts: tuple[Artifact, ...]) -> None:
             print(f"Keeping {artifact.artifact_id}", flush=True)
             continue
         print(f"Downloading {artifact.artifact_id} ({artifact.license})", flush=True)
-        filename = artifact.url.rsplit("/", 1)[-1]
+        filename = artifact.url.rsplit("/", 1)[-1] or artifact.artifact_id
         downloaded = _download(artifact, downloads / filename)
         destination = root / artifact.destination
         if artifact.overlay_of is not None:
