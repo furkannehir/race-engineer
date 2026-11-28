@@ -74,13 +74,22 @@ class Installation:
             data_root = working_root / "data"
         return cls(is_frozen, install_root, resources, data_root)
 
-    def _cuda_runtime(self) -> tuple[components.Artifact, ...]:
-        """The NVIDIA-only artifacts that make up the dialogue's CUDA llama.cpp runtime."""
+    def _cuda_artifacts(self, folder: str) -> tuple[components.Artifact, ...]:
+        """The NVIDIA-only artifacts under one components folder."""
         _, artifacts = components.load_manifest()
         return tuple(
             a for a in artifacts
-            if a.optional == "nvidia" and a.destination.parts[:1] == ("conversation",)
+            if a.optional == "nvidia" and a.destination.parts[:1] == (folder,)
         )
+
+    def _tts_worker(self) -> Path:
+        """The downloaded CUDA speech worker when installed, else the packaged CPU one."""
+        for artifact in self._cuda_artifacts("workers"):
+            if artifact.required is not None and components.artifact_installed(
+                self.components_root, artifact
+            ):
+                return self.components_root / artifact.destination / artifact.required
+        return self.install_root / "workers/PitwardTTSWorker/PitwardTTSWorker.exe"
 
     def pending_downloads(
         self, environ: dict[str, str] | None = None
@@ -112,7 +121,7 @@ class Installation:
         conversation = root / "conversation"
         stt = root / "stt"
         workers = self.install_root / "workers"
-        cuda = self._cuda_runtime()
+        cuda = self._cuda_artifacts("conversation")
         if cuda and all(components.artifact_installed(root, a) for a in cuda):
             base = next(a for a in cuda if a.overlay_of is None)
             assert base.required is not None
@@ -160,9 +169,7 @@ class Installation:
                 ),
                 "tts": config.tts.model_copy(
                     update={
-                        "worker_path": workers
-                        / "PitwardTTSWorker"
-                        / "PitwardTTSWorker.exe",
+                        "worker_path": self._tts_worker(),
                         "model_path": root / MODEL_RELATIVE,
                     }
                 ),

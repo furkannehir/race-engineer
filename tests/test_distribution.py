@@ -473,6 +473,44 @@ def test_installed_build_uses_the_cuda_runtime_once_installed_and_keeps_cpu_fall
     assert runtime.cpu_executable_path.parent.name == "llama-b12088-cpu"
 
 
+def _speech_runtime() -> Artifact:
+    return Artifact(
+        artifact_id="tts-worker-cuda", kind="zip", url="https://host.invalid/worker.zip",
+        sha256="a" * 64, size=1, destination=Path("workers/PitwardTTSWorker-cuda"),
+        license="MIT", required=Path("PitwardTTSWorker.exe"), optional="nvidia",
+    )
+
+
+def test_installed_build_speaks_with_the_cuda_worker_once_it_is_installed(tmp_path, monkeypatch):
+    layout = _frozen(tmp_path)
+    packaged = tmp_path / "app/workers/PitwardTTSWorker/PitwardTTSWorker.exe"
+    worker = _speech_runtime()
+    component_set, artifacts = load_manifest()
+    monkeypatch.setattr(
+        components, "load_manifest", lambda: (component_set, (*artifacts, worker))
+    )
+    config = load_config(ROOT / "config/default.toml", environ={})
+    assert layout.apply_to(config).tts.worker_path == packaged
+
+    _fake_installed(layout.components_root, worker)
+    applied = layout.apply_to(config)
+    expected = layout.components_root / "workers/PitwardTTSWorker-cuda/PitwardTTSWorker.exe"
+    assert applied.tts.worker_path == expected
+    # The dialogue runtime is chosen on its own: a speech worker alone keeps it on CPU.
+    assert applied.conversation.runtime.mode == "cpu"
+    assert expected not in layout.missing_required_components(applied)
+
+
+def test_stale_cuda_worker_is_not_used_after_an_update_pins_a_new_one(tmp_path, monkeypatch):
+    layout = _frozen(tmp_path)
+    worker = _speech_runtime()
+    _fake_installed(layout.components_root, worker)
+    newer = Artifact(**{**worker.__dict__, "sha256": "b" * 64})
+    monkeypatch.setattr(components, "load_manifest", lambda: ("6", (newer,)))
+    config = layout.apply_to(load_config(ROOT / "config/default.toml", environ={}))
+    assert config.tts.worker_path == tmp_path / "app/workers/PitwardTTSWorker/PitwardTTSWorker.exe"
+
+
 def test_installed_build_stays_on_cpu_until_the_whole_cuda_runtime_is_present(tmp_path):
     layout = _frozen(tmp_path)
     base = next(a for a in load_manifest()[1] if a.artifact_id == "llama-cpp-cuda-12.4-b12088")
