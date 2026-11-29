@@ -8,6 +8,7 @@ from collections.abc import Awaitable
 from pathlib import Path
 from typing import Any
 
+from race_engineer import vram
 from race_engineer.application.control import LiveControl
 from race_engineer.application.live_conversation import voice_iracing
 from race_engineer.config import AppConfig
@@ -82,6 +83,7 @@ async def test_voice(
         settings.apply(config, preferences).tts,
         notice=lambda message: control.emit("notice", message),
         activity=lambda value: control.emit("speech", value),
+        fits_gpu=vram.speech_fits,
     )
     try:
         control.emit("phase", "testing_voice")

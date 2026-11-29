@@ -414,6 +414,39 @@ def test_cpu_fallback_is_visible_and_frozen_worker_path_is_supported(tmp_path, m
 
 
 @pytest.mark.parametrize(
+    ("options", "fits", "launched"),
+    [
+        ({}, False, "cpu"),
+        ({}, True, "auto"),
+        # An explicit CUDA choice or a required GPU is never overridden by the budget.
+        ({"device": "cuda"}, False, "cuda"),
+        ({"fallback_to_cpu": False}, False, "auto"),
+    ],
+)
+def test_voice_stays_off_a_gpu_without_room(tmp_path, monkeypatch, options, fits, launched):
+    calls = install_process(
+        monkeypatch, FakeProcess([ready("cpu" if launched == "cpu" else "cuda")])
+    )
+    notices = []
+    backend = ChatterboxSpeechBackend(
+        settings(tmp_path, **options), notice=notices.append, fits_gpu=lambda _: fits
+    )
+
+    async def run():
+        await backend.start()
+        await backend.aclose()
+
+    asyncio.run(run())
+    args = calls[0][0]
+    assert args[args.index("--device") + 1] == launched
+    assert notices == (
+        ["Not enough free GPU memory for the voice, using CPU; speech will be slower."]
+        if launched == "cpu"
+        else []
+    )
+
+
+@pytest.mark.parametrize(
     "requested,fallback,expected",
     [
         ("auto", True, "cpu"),

@@ -31,8 +31,10 @@ class ChatterboxSpeechBackend:
         *,
         notice: Callable[[str], None] | None = None,
         activity: Callable[[str], None] | None = None,
+        fits_gpu: Callable[[TtsConfig], bool] | None = None,
     ) -> None:
         self._config = config
+        self._fits_gpu = fits_gpu
         self._notice = notice
         self._activity_sink = activity
         self._process: asyncio.subprocess.Process | None = None
@@ -118,12 +120,21 @@ class ChatterboxSpeechBackend:
             if worker
             else [str(runtime.resolve()), "-u", "-m", "race_engineer.tts.chatterbox_worker"]
         )
+        device = self._config.device
+        low_vram = (
+            device == "auto"
+            and self._config.fallback_to_cpu
+            and self._fits_gpu is not None
+            and not await asyncio.to_thread(self._fits_gpu, self._config)
+        )
+        if low_vram:
+            device = "cpu"
         arguments = [
             *command,
             "--model",
             str(self._config.model_path.resolve()),
             "--device",
-            self._config.device,
+            device,
             "--precision",
             self._config.precision,
             "--threads",
@@ -196,8 +207,10 @@ class ChatterboxSpeechBackend:
             raise SpeechOutputError("tts_precision_invalid")
         if self.effective_device == "cpu":
             self._report(
-                "Chatterbox is using FP32 CPU (selected or CUDA unavailable/insufficient memory); "
-                "real-time speech performance is not guaranteed."
+                "Not enough free GPU memory for the voice, using CPU; speech will be slower."
+                if low_vram
+                else "Chatterbox is using FP32 CPU (selected or CUDA unavailable/insufficient "
+                "memory); real-time speech performance is not guaranteed."
             )
         elif ready.get("warning"):
             self._report(str(ready["warning"]))

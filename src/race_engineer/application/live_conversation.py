@@ -10,6 +10,7 @@ from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 
+from race_engineer import vram
 from race_engineer.application.control import LiveControl
 from race_engineer.config import AppConfig, SttConfig, TtsConfig, load_config
 from race_engineer.conversation.factory import conversation_planner
@@ -680,6 +681,7 @@ async def voice_iracing(
             radio_tts,
             notice=(lambda message: control.emit("notice", message)) if control else None,
             activity=(lambda value: control.emit("speech", value)) if control else None,
+            fits_gpu=vram.speech_fits,
         )
         if radio_tts.enabled and not text_only
         else None

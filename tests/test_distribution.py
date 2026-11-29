@@ -490,12 +490,13 @@ def test_installed_build_speaks_with_the_cuda_worker_once_it_is_installed(tmp_pa
         components, "load_manifest", lambda: (component_set, (*artifacts, worker))
     )
     config = load_config(ROOT / "config/default.toml", environ={})
-    assert layout.apply_to(config).tts.worker_path == packaged
+    on_cpu = layout.apply_to(config).tts
+    assert (on_cpu.worker_path, on_cpu.device) == (packaged, "cpu")
 
     _fake_installed(layout.components_root, worker)
     applied = layout.apply_to(config)
     expected = layout.components_root / "workers/PitwardTTSWorker-cuda/PitwardTTSWorker.exe"
-    assert applied.tts.worker_path == expected
+    assert (applied.tts.worker_path, applied.tts.device) == (expected, "auto")
     # The dialogue runtime is chosen on its own: a speech worker alone keeps it on CPU.
     assert applied.conversation.runtime.mode == "cpu"
     assert expected not in layout.missing_required_components(applied)

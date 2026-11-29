@@ -82,14 +82,17 @@ class Installation:
             if a.optional == "nvidia" and a.destination.parts[:1] == (folder,)
         )
 
-    def _tts_worker(self) -> Path:
-        """The downloaded CUDA speech worker when installed, else the packaged CPU one."""
+    def _tts_worker(self) -> tuple[Path, bool]:
+        """The downloaded CUDA speech worker when installed, else the packaged CPU one.
+
+        The flag says whether the worker can use a GPU.
+        """
         for artifact in self._cuda_artifacts("workers"):
             if artifact.required is not None and components.artifact_installed(
                 self.components_root, artifact
             ):
-                return self.components_root / artifact.destination / artifact.required
-        return self.install_root / "workers/PitwardTTSWorker/PitwardTTSWorker.exe"
+                return self.components_root / artifact.destination / artifact.required, True
+        return self.install_root / "workers/PitwardTTSWorker/PitwardTTSWorker.exe", False
 
     def pending_downloads(
         self, environ: dict[str, str] | None = None
@@ -121,6 +124,7 @@ class Installation:
         conversation = root / "conversation"
         stt = root / "stt"
         workers = self.install_root / "workers"
+        tts_worker, cuda_speech = self._tts_worker()
         cuda = self._cuda_artifacts("conversation")
         if cuda and all(components.artifact_installed(root, a) for a in cuda):
             base = next(a for a in cuda if a.overlay_of is None)
@@ -169,7 +173,8 @@ class Installation:
                 ),
                 "tts": config.tts.model_copy(
                     update={
-                        "worker_path": self._tts_worker(),
+                        "worker_path": tts_worker,
+                        "device": config.tts.device if cuda_speech else "cpu",
                         "model_path": root / MODEL_RELATIVE,
                     }
                 ),
