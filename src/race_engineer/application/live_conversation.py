@@ -9,12 +9,14 @@ from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 from race_engineer import vram
 from race_engineer.application.control import LiveControl
 from race_engineer.config import AppConfig, SttConfig, TtsConfig, load_config
 from race_engineer.conversation.factory import conversation_planner
 from race_engineer.conversation.live import LiveRaceState, LiveTelemetryUnavailable
+from race_engineer.conversation.runtime import ConversationServer
 from race_engineer.conversation.session import ConversationSession
 from race_engineer.core.contracts import PlaybackResult, RaceContext, SpeechIntent, Utterance
 from race_engineer.core.conversation import ConversationReply, RadioLanguage
@@ -627,6 +629,19 @@ async def live_dialogue(
         )
 
 
+# Spoken once per lost component, in the language the engineer answers in.
+_GPU_LOST: dict[Literal["dialogue", "voice"], dict[RadioLanguage, str]] = {
+    "dialogue": {
+        "en": "GPU lost. Replies are moving to the CPU and will be slower.",
+        "tr": "Ekran kartı devre dışı kaldı. Yanıtlar işlemciye geçiyor, yavaşlayacak.",
+    },
+    "voice": {
+        "en": "GPU lost. My voice is on the CPU now and will be slower.",
+        "tr": "Ekran kartı devre dışı kaldı. Sesim artık işlemcide, yavaşlayacak.",
+    },
+}
+
+
 async def voice_iracing(
     config_path: Path,
     *,
@@ -641,6 +656,7 @@ async def voice_iracing(
     control: LiveControl | None = None,
     persist_history: bool = False,
     history_database_path: Path | None = None,
+    model_server: ConversationServer | None = None,
 ) -> int:
     # Existing recorder and policy pipeline are shared, not run in a second process.
     from race_engineer.cli import _read_iracing
@@ -707,12 +723,39 @@ async def voice_iracing(
     recognizer = QwenSpeechRecognizer(stt)
     tasks: list[asyncio.Task[object]] = []
 
+    async def announce_gpu_lost(component: Literal["dialogue", "voice"]) -> None:
+        if speaker is None:
+            return
+        language = reply_language or config.conversation.default_language
+        notice = ConversationReply(
+            language=language,
+            text=_GPU_LOST[component][language],
+            status="answered",
+            session_id="gpu-lost",
+            source_sequence=0,
+            mode="live",
+        )
+
+        async def play() -> None:
+            await speaker.speak(notice)
+
+        await radio.answer(play, state.epoch, 30)
+
     async def warm_speech() -> None:
         assert speaker is not None
         # The backend reports a visible, latched failure. Never end telemetry
         # just because an optional speech runtime is missing/broken.
         with suppress(SpeechOutputError):
             await speaker.start()
+            if await speaker.recover_on_cpu():
+                await announce_gpu_lost("voice")
+        await asyncio.Event().wait()
+
+    async def watch_model_server() -> None:
+        assert model_server is not None
+        if await model_server.gpu_lost():
+            # Speak while the CPU server loads, so the driver isn't left waiting.
+            await asyncio.gather(model_server.restart_on_cpu(), announce_gpu_lost("dialogue"))
         await asyncio.Event().wait()
 
     async def watch_controls() -> None:
@@ -759,6 +802,8 @@ async def voice_iracing(
         tasks.extend((telemetry, dialogue, watchdog))
         if control:
             tasks.append(asyncio.create_task(watch_controls()))
+        if model_server is not None:
+            tasks.append(asyncio.create_task(watch_model_server()))
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for task in done:
             task.result()

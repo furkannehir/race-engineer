@@ -67,6 +67,7 @@ async def run_engineer(
                 if config.paths.database_path.is_absolute()
                 else root / config.paths.database_path
             ),
+            model_server=server,
         )
     finally:
         await server.aclose()

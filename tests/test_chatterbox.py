@@ -701,6 +701,9 @@ def test_live_composition_shares_exact_backend_and_shuts_it_down(monkeypatch, lo
             if load_failure:
                 raise SpeechOutputError("tts_model_missing")
 
+        async def recover_on_cpu(self):
+            return False
+
         async def aclose(self):
             self.closed = True
 
@@ -732,6 +735,78 @@ def test_live_composition_shares_exact_backend_and_shuts_it_down(monkeypatch, lo
     asyncio.run(voice_iracing(None, app_config=AppConfig()))
     assert len(instances) == 1 and instances[0].closed
     assert set(observations) == {"automatic", "conversation"}
+
+
+@pytest.mark.parametrize(
+    ("component", "language", "spoken"),
+    [
+        ("voice", None, "GPU lost. My voice is on the CPU now and will be slower."),
+        ("voice", "tr", "Ekran kartı devre dışı kaldı. Sesim artık işlemcide, yavaşlayacak."),
+        ("dialogue", None, "GPU lost. Replies are moving to the CPU and will be slower."),
+    ],
+)
+def test_lost_gpu_is_spoken_and_the_session_continues(monkeypatch, component, language, spoken):
+    heard, restarted = [], []
+
+    class Backend:
+        worker_pid = 1
+
+        def __init__(self, config, **kwargs):
+            pass
+
+        async def start(self):
+            pass
+
+        async def recover_on_cpu(self):
+            return component == "voice"
+
+        async def speak(self, reply, **kwargs):
+            heard.append((reply.language, reply.text))
+
+        async def aclose(self):
+            pass
+
+    class Server:
+        async def gpu_lost(self):
+            return component == "dialogue"
+
+        async def restart_on_cpu(self):
+            restarted.append(True)
+            return True
+
+    class Recognizer:
+        def __init__(self, config):
+            pass
+
+        async def aclose(self):
+            pass
+
+    async def telemetry(*args, **kwargs):
+        while not heard:
+            await asyncio.sleep(0.01)
+        # Neither watcher may end the session once its work is done.
+        await asyncio.sleep(0.05)
+
+    async def dialogue(*args):
+        await asyncio.Event().wait()
+
+    live = "race_engineer.application.live_conversation."
+    monkeypatch.setattr(live + "ChatterboxSpeechBackend", Backend)
+    monkeypatch.setattr(live + "QwenSpeechRecognizer", Recognizer)
+    monkeypatch.setattr("race_engineer.cli._read_iracing", telemetry)
+    monkeypatch.setattr(live + "live_dialogue", dialogue)
+
+    async def run():
+        await asyncio.wait_for(
+            voice_iracing(
+                None, app_config=AppConfig(), reply_language=language, model_server=Server()
+            ),
+            2,
+        )
+
+    asyncio.run(run())
+    assert heard == [(language or "en", spoken)]
+    assert restarted == ([True] if component == "dialogue" else [])
 
 
 def test_automatic_deadline_is_checked_after_synthesis(tmp_path, monkeypatch):
