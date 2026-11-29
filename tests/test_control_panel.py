@@ -683,6 +683,14 @@ def test_restart_handoff_releases_lock_and_preserves_launch_paths(
         logger.setLevel(old_level)
 
 
+def test_low_gpu_memory_is_named_in_the_cpu_notice(panel):
+    panel._status("compute", "cpu:insufficient_vram")
+    panel._status("compute", "cpu:cpu")
+    assert panel.notice.text() == (
+        "Not enough free GPU memory, using CPU; replies will be slower."
+    )
+
+
 def test_ready_models_show_whether_replies_run_on_gpu_or_cpu(panel):
     panel._status("compute", "gpu:cuda")
     panel._status("models", "ready")

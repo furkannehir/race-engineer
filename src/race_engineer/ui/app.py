@@ -1401,7 +1401,10 @@ class RadioDesk(QWidget):
                 if reason in _DRIVER_REASONS
                 else ""
             )
-            self.notice.setText(f"GPU unavailable, using CPU; replies will be slower.{hint}")
+            cause = (
+                "Not enough free GPU memory" if reason == "insufficient_vram" else "GPU unavailable"
+            )
+            self.notice.setText(f"{cause}, using CPU; replies will be slower.{hint}")
 
     def _error(self, message: str) -> None:
         self._failed = True

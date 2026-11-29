@@ -16,6 +16,12 @@ from race_engineer.conversation.runtime import (
 )
 
 
+@pytest.fixture(autouse=True)
+def unknown_gpu_memory(monkeypatch):
+    """Keep these tests independent of how full this machine's GPU is."""
+    monkeypatch.setattr("race_engineer.vram.gpu_memory", lambda: None)
+
+
 def runtime_config(tmp_path: Path, **changes: object) -> ConversationRuntimeConfig:
     values: dict[str, object] = {
         "mode": "gpu",
@@ -88,6 +94,27 @@ def test_unknown_configured_device_falls_back_to_cpu(tmp_path, monkeypatch):
     candidates, reason = asyncio.run(runtime_candidates(tmp_path, config))
     assert [candidate.mode for candidate in candidates] == ["cpu"]
     assert reason == "configured_device_unavailable"
+
+
+def test_dialogue_stays_off_a_gpu_without_room_unless_the_gpu_is_required(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "race_engineer.conversation.runtime.probe_runtime",
+        lambda *_: RuntimeProbe(("CUDA0",)),
+    )
+    seen = []
+
+    def too_full(runtime, model_path):
+        seen.append(model_path)
+        return False
+
+    monkeypatch.setattr("race_engineer.vram.dialogue_fits", too_full)
+    candidates, reason = asyncio.run(runtime_candidates(tmp_path, runtime_config(tmp_path)))
+    assert [candidate.mode for candidate in candidates] == ["cpu"]
+    assert reason == "insufficient_vram" and seen == [tmp_path / "model.gguf"]
+
+    strict = runtime_config(tmp_path, fallback_to_cpu=False)
+    candidates, reason = asyncio.run(runtime_candidates(tmp_path, strict))
+    assert [candidate.mode for candidate in candidates] == ["gpu"] and reason is None
 
 
 def test_server_command_keeps_cpu_baseline_and_allows_explicit_gpu_device(tmp_path):

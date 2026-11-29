@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from race_engineer import vram
 from race_engineer.config import ConversationConfig, ConversationRuntimeConfig
 from race_engineer.processes import start_owned_process
 
@@ -152,6 +153,14 @@ async def runtime_candidates(
         if not config.fallback_to_cpu:
             raise ConversationRuntimeError("configured_device_unavailable")
         return (cpu,), "configured_device_unavailable"
+    if (
+        config.fallback_to_cpu
+        and config.accelerated_backend == "cuda"
+        and not await asyncio.to_thread(
+            vram.dialogue_fits, config, _resolve(root, config.model_path)
+        )
+    ):
+        return (cpu,), "insufficient_vram"
 
     accelerated = RuntimeCandidate(
         mode="gpu",
