@@ -289,6 +289,167 @@ def test_critical_interrupt_preserves_worker_and_never_overlaps_playback(tmp_pat
     asyncio.run(asyncio.wait_for(run(), 2))
 
 
+class DyingProcess(FakeProcess):
+    """A worker whose death the test controls; its output ends when its messages do."""
+
+    def __init__(self, messages):
+        super().__init__(messages)
+        self.gone = asyncio.Event()
+
+    def die(self):
+        self.returncode = -1073740791
+        self.gone.set()
+
+    def kill(self):
+        super().kill()
+        self.gone.set()
+
+    async def wait(self):
+        await self.gone.wait()
+        return self.returncode
+
+
+def spawn_in_order(monkeypatch, *processes):
+    devices, waiting = [], iter(processes)
+
+    async def spawn(*args, **kwargs):
+        devices.append(args[args.index("--device") + 1])
+        process = next(waiting)
+        process.pid = 12345 + len(devices)
+        return process
+
+    monkeypatch.setattr("race_engineer.tts.chatterbox.start_owned_process", spawn)
+    return devices
+
+
+async def recovering(backend):
+    task = asyncio.create_task(backend.recover_on_cpu())
+    while not backend._recovering:
+        await asyncio.sleep(0)
+    return task
+
+
+@pytest.mark.parametrize("when", ["idle", "synthesizing", "sending"])
+def test_gpu_worker_that_dies_mid_session_is_replaced_on_cpu(tmp_path, monkeypatch, caplog, when):
+    async def run():
+        gpu = DyingProcess([ready()])
+        first = 1 if when == "idle" else 2
+        cpu = DyingProcess([ready("cpu"), {"id": first, "prepared": True}, done(first)])
+        devices = spawn_in_order(monkeypatch, gpu, cpu)
+        notices = []
+        backend = ChatterboxSpeechBackend(settings(tmp_path), notice=notices.append)
+        await backend.start()
+        recovery = await recovering(backend)
+
+        if when != "idle":
+            if when == "sending":
+
+                def broken(_):
+                    raise ConnectionResetError("pipe closed")
+
+                monkeypatch.setattr(gpu.stdin, "write", broken)
+            # The second call must fail fast instead of opening the GPU again.
+            for _ in range(2):
+                with pytest.raises(SpeechOutputError, match="tts_worker_exited"):
+                    await backend.speak(reply())
+        gpu.die()
+        assert await recovery
+        assert devices == ["auto", "cpu"] and backend.effective_device == "cpu"
+        assert notices == ["The GPU voice stopped. Using CPU; speech will be slower."]
+        assert (await backend.speak(reply())).played
+        assert not await backend.recover_on_cpu()
+        await backend.aclose()
+
+    with caplog.at_level("INFO"):
+        asyncio.run(asyncio.wait_for(run(), 2))
+    record = next(r for r in caplog.records if getattr(r, "event", "") == "tts_compute_fallback")
+    assert record.reason == "gpu_process_exited"
+
+
+def test_reply_interrupted_as_the_gpu_worker_dies_still_recovers(tmp_path, monkeypatch):
+    async def run():
+        gpu = DyingProcess([ready()])
+        read_ready = gpu.stdout.readline
+        loaded = False
+
+        async def readline():
+            nonlocal loaded
+            if not loaded:
+                loaded = True
+                return await read_ready()
+            await gpu.gone.wait()
+            return b""
+
+        monkeypatch.setattr(gpu.stdout, "readline", readline)
+        spawn_in_order(monkeypatch, gpu, DyingProcess([ready("cpu")]))
+        notices = []
+        backend = ChatterboxSpeechBackend(settings(tmp_path), notice=notices.append)
+        await backend.start()
+        recovery = await recovering(backend)
+        speaking = asyncio.create_task(backend.speak(reply()))
+        while not gpu.stdin.lines:
+            await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        speaking.cancel()
+        while len(gpu.stdin.lines) < 2:
+            await asyncio.sleep(0)
+        gpu.die()
+        await asyncio.gather(speaking, return_exceptions=True)
+        assert await recovery and backend.effective_device == "cpu"
+        assert notices == ["The GPU voice stopped. Using CPU; speech will be slower."]
+        await backend.aclose()
+
+    asyncio.run(asyncio.wait_for(run(), 2))
+
+
+@pytest.mark.parametrize(
+    ("device", "options"), [("cpu", {}), ("cuda", {"fallback_to_cpu": False})]
+)
+def test_cpu_worker_or_required_gpu_is_not_replaced(tmp_path, monkeypatch, device, options):
+    async def run():
+        devices = spawn_in_order(monkeypatch, DyingProcess([ready(device)]))
+        backend = ChatterboxSpeechBackend(settings(tmp_path, **options))
+        await backend.start()
+        assert not await backend.recover_on_cpu()
+        with pytest.raises(SpeechOutputError, match="tts_worker_exited"):
+            await backend.speak(reply())
+        assert len(devices) == 1
+        await backend.aclose()
+
+    asyncio.run(asyncio.wait_for(run(), 2))
+
+
+def test_closing_the_session_is_not_a_lost_gpu(tmp_path, monkeypatch):
+    async def run():
+        devices = spawn_in_order(monkeypatch, DyingProcess([ready()]))
+        backend = ChatterboxSpeechBackend(settings(tmp_path))
+        await backend.start()
+        recovery = await recovering(backend)
+        await backend.aclose()
+        assert not await recovery and len(devices) == 1
+
+    asyncio.run(asyncio.wait_for(run(), 2))
+
+
+def test_failed_cpu_replacement_is_reported_and_latched(tmp_path, monkeypatch):
+    async def run():
+        gpu = DyingProcess([ready()])
+        spawn_in_order(monkeypatch, gpu, DyingProcess([]))
+        notices = []
+        backend = ChatterboxSpeechBackend(settings(tmp_path), notice=notices.append)
+        await backend.start()
+        recovery = await recovering(backend)
+        gpu.die()
+        with pytest.raises(SpeechOutputError, match="tts_worker_exited"):
+            await recovery
+        assert len(notices) == 1 and "Speech unavailable" in notices[0]
+        with pytest.raises(SpeechOutputError, match="tts_worker_exited"):
+            await backend.speak(reply())
+        await backend.aclose()
+
+    asyncio.run(asyncio.wait_for(run(), 2))
+
+
 @pytest.mark.parametrize("action", ["mute", "reset", "shutdown"])
 def test_control_cancellation_stops_audio_before_releasing_radio(tmp_path, monkeypatch, action):
     async def run():
