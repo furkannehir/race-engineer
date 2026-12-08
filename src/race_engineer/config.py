@@ -159,6 +159,32 @@ class ConversationRuntimeConfig(ConfigModel):
         return self
 
 
+class ReplyBudgetConfig(ConfigModel):
+    """How long the driver waits for an answer, by where the dialogue model runs.
+
+    "Stand by" plays after `stand_by_s`. At `limit_s` the turn ends with a status line.
+    Measured on an RTX 5080 desktop: GPU answers 0.2-0.4 s (6.4 s worst in a live
+    practice); CPU 1.3-5.5 s warm, 19.3 s for a session's first, uncached question.
+    """
+
+    gpu_stand_by_s: float = Field(default=4.0, gt=0, le=60, allow_inf_nan=False)
+    gpu_limit_s: float = Field(default=10.0, gt=0, le=120, allow_inf_nan=False)
+    cpu_stand_by_s: float = Field(default=6.0, gt=0, le=60, allow_inf_nan=False)
+    cpu_limit_s: float = Field(default=30.0, gt=0, le=120, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def stand_by_before_limit(self) -> "ReplyBudgetConfig":
+        if self.gpu_stand_by_s >= self.gpu_limit_s or self.cpu_stand_by_s >= self.cpu_limit_s:
+            raise ValueError("stand_by_s must be shorter than limit_s")
+        return self
+
+    def for_mode(self, mode: str) -> tuple[float, float]:
+        """(stand_by_s, limit_s); anything but a GPU server gets the CPU budget."""
+        if mode == "gpu":
+            return self.gpu_stand_by_s, self.gpu_limit_s
+        return self.cpu_stand_by_s, self.cpu_limit_s
+
+
 class ConversationConfig(ConfigModel):
     adapter: Literal["llama-cpp"] = "llama-cpp"
     context_planner: Literal[
@@ -173,11 +199,13 @@ class ConversationConfig(ConfigModel):
     )
     # The adapter connects only to literal 127.0.0.1, never a remote host or proxy.
     port: int = Field(default=8092, ge=1, le=65535)
-    timeout_s: float = Field(default=30.0, gt=0, le=120, allow_inf_nan=False)
+    # One model request; reply_budget limits the whole answer.
+    timeout_s: float = Field(default=25.0, gt=0, le=120, allow_inf_nan=False)
     history_turns: int = Field(default=6, ge=0, le=MAX_CONVERSATION_HISTORY_TURNS)
     max_snapshot_age_s: float = Field(default=3.0, gt=0, le=30, allow_inf_nan=False)
     # Queueing and speech preparation have their own budget; telemetry must still be fresh.
     reply_delivery_timeout_s: float = Field(default=15.0, gt=0, le=120, allow_inf_nan=False)
+    reply_budget: ReplyBudgetConfig = ReplyBudgetConfig()
     default_language: Literal["en", "tr"] = "en"
     runtime: ConversationRuntimeConfig = ConversationRuntimeConfig()
 

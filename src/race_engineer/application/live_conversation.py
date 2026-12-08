@@ -60,6 +60,29 @@ _LOGGER = logging.getLogger(__name__)
 _STATUS_TTL_S = 10.0
 
 
+class ReplyTimeLimit(Exception):
+    """The answer took longer than the reply budget allows."""
+
+
+async def _within_budget[T](
+    work: Awaitable[T], stand_by_s: float, limit_s: float, stand_by: Callable[[], None]
+) -> T:
+    """Await `work`, calling `stand_by` once it's slow and giving up at `limit_s`."""
+    task = asyncio.ensure_future(work)
+    try:
+        done, _ = await asyncio.wait({task}, timeout=stand_by_s)
+        if not done:
+            stand_by()
+            done, _ = await asyncio.wait({task}, timeout=limit_s - stand_by_s)
+        if not done:
+            raise ReplyTimeLimit()
+        return task.result()
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+
 class LiveBridge:
     def __init__(
         self,
@@ -213,6 +236,7 @@ async def live_dialogue(
     control: LiveControl | None = None,
     intelligence: EngineerOrchestrator | None = None,
     cues: RadioCuePlayer | None = None,
+    compute: Callable[[], str] = lambda: "cpu",
 ) -> None:
     session = (
         ConversationSession(
@@ -228,8 +252,13 @@ async def live_dialogue(
     history_epoch = state.epoch
     turn_sequence = 0
 
-    async def say_status(line: StatusLine, language: RadioLanguage) -> str:
-        """Play a status line, or the error cue when no voice can; return what was heard."""
+    async def say_status(
+        line: StatusLine, language: RadioLanguage, *, recorded_only: bool = False
+    ) -> str:
+        """Play a status line, or the error cue when no voice can; return what was heard.
+
+        `recorded_only` plays only a recording: an interim line mustn't hold up the voice.
+        """
         # The radio's own epoch: a status line belongs to no telemetry session.
         recordings = cues
         if recordings is not None and recordings.has_status_line(line, language):
@@ -243,6 +272,8 @@ async def live_dialogue(
             if completed == "completed" and played:
                 return "status"
         voice = speaker
+        if recorded_only:
+            return "none"
         if voice is not None:
             status = ConversationReply(
                 language=language,
@@ -353,6 +384,7 @@ async def live_dialogue(
             # Every press ends with something the driver hears: the answer, or else a
             # status line or cue played in the finally block below.
             pressed = heard = ending = False
+            stand_by: asyncio.Task[str] | None = None
             status_line: StatusLine = "cant_get"
             turn_language = reply_language or config.conversation.default_language
             try:
@@ -428,11 +460,29 @@ async def live_dialogue(
                 assert transcript.language is not None
                 answer: ConversationReply | None = None
                 prepared: PreparedEngineerResponse | None = None
+                stand_by_s, limit_s = config.conversation.reply_budget.for_mode(compute())
+
+                def say_stand_by(
+                    language: RadioLanguage = turn_language,
+                    trace: RadioTrace = trace,
+                    after_s: float = stand_by_s,
+                ) -> None:
+                    nonlocal stand_by
+                    trace.event("radio_stand_by", stand_by_s=after_s)
+                    stand_by = asyncio.create_task(
+                        say_status("stand_by", language, recorded_only=True)
+                    )
+
                 if intelligence is None:
                     assert session is not None
-                    answer = await session.ask(
-                        transcript.text,
-                        reply_language=reply_language or transcript.language,
+                    answer = await _within_budget(
+                        session.ask(
+                            transcript.text,
+                            reply_language=reply_language or transcript.language,
+                        ),
+                        stand_by_s,
+                        limit_s,
+                        say_stand_by,
                     )
                 else:
                     snapshot = state.snapshot()
@@ -458,7 +508,9 @@ async def live_dialogue(
                         source_sequence=frame.sequence,
                     )
                     trace.event("radio_question_started", history_entries=len(recent_dialogue))
-                    prepared = await intelligence.prepare(turn)
+                    prepared = await _within_budget(
+                        intelligence.prepare(turn), stand_by_s, limit_s, say_stand_by
+                    )
                 if epoch != state.epoch or not state.available:
                     raise LiveTelemetryUnavailable()
                 print(f"ASR + reply processing: {time.perf_counter() - started:.2f}s")
@@ -640,6 +692,11 @@ async def live_dialogue(
                     f"Ready for another question. Hold {binding_label(stt)} to talk.",
                     flush=True,
                 )
+            except ReplyTimeLimit:
+                trace.finish("reply_time_limit")
+                print("The engineer took too long to answer. Please ask again.")
+                if control:
+                    control.emit("notice", "The engineer took too long. Ask again.")
             except LiveTelemetryUnavailable as error:
                 status_line = "lost_telemetry"
                 trace.finish("telemetry_unavailable", reason=error_code(error))
@@ -694,6 +751,8 @@ async def live_dialogue(
                     )
             except BaseException as error:
                 ending = True
+                if stand_by is not None:
+                    stand_by.cancel()
                 trace.finish(
                     "cancelled"
                     if isinstance(error, asyncio.CancelledError)
@@ -703,6 +762,8 @@ async def live_dialogue(
                 raise
             finally:
                 try:
+                    if stand_by is not None and not ending:
+                        await stand_by  # Short, and already queued ahead of the answer.
                     if pressed and not ending:
                         muted = control is not None and control.muted.is_set()
                         fallback = getattr(intelligence, "used_fact_fallback", False)
@@ -903,6 +964,11 @@ async def voice_iracing(
                 control,
                 intelligence,
                 cues,
+                compute=lambda: (
+                    model_server.effective.mode
+                    if model_server is not None and model_server.effective is not None
+                    else "cpu"
+                ),
             )
         )
         watchdog = asyncio.create_task(bridge.watch_freshness())

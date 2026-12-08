@@ -53,7 +53,7 @@ def install(monkeypatch, connection):
     def factory(host, port, timeout):
         assert host == "127.0.0.1"
         assert port == ConversationConfig().port
-        assert timeout == 30
+        assert timeout == 25
         return connection
 
     monkeypatch.setattr(

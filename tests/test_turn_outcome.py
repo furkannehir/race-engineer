@@ -12,7 +12,7 @@ from test_stt_audio import tone
 
 from race_engineer.application.control import LiveControl
 from race_engineer.application.live_conversation import live_dialogue
-from race_engineer.config import AppConfig, SttConfig
+from race_engineer.config import AppConfig, ReplyBudgetConfig, SttConfig
 from race_engineer.conversation.live import LiveRaceState
 from race_engineer.core.speech_input import SpeechInputError, Transcription
 from race_engineer.core.speech_output import SpeechOutputError, SpeechOutputResult
@@ -64,8 +64,17 @@ class Engineer:
     def __init__(self, state, behaviour):
         self.state, self.behaviour = state, behaviour
         self.used_fact_fallback = behaviour == "fact_fallback"
+        self.cancelled = False
 
     async def prepare(self, turn):
+        if self.behaviour == "slow":
+            await asyncio.sleep(0.15)
+        if self.behaviour == "too_slow":
+            try:
+                await asyncio.sleep(5)
+            except asyncio.CancelledError:
+                self.cancelled = True
+                raise
         if self.behaviour == "model_failed":
             raise LocalIntelligenceError("model_reply_rejected")
         if self.behaviour == "telemetry_lost":
@@ -129,22 +138,25 @@ class Cues:
 
 
 def run_turn(monkeypatch, *, behaviour="answer", recognizer=None, speaker=None, cues=None,
-             reply_language=None, control=None):
+             reply_language=None, control=None, config=None, compute="gpu"):
     monkeypatch.setattr(LIVE + "PushToTalkMicrophone", Microphone)
     state = LiveRaceState(3)
     state.update(context())
+
+    engineer = Engineer(state, behaviour)
 
     async def run():
         radio = LiveRadio(None)
         try:
             await live_dialogue(
-                AppConfig(), SttConfig(), state, radio, recognizer or Recognizer(), speaker,
-                reply_language, control, Engineer(state, behaviour), cues,
+                config or AppConfig(), SttConfig(), state, radio, recognizer or Recognizer(),
+                speaker, reply_language, control, engineer, cues, compute=lambda: compute,
             )
         finally:
             await radio.aclose()
 
     asyncio.run(asyncio.wait_for(run(), 2))
+    return engineer
 
 
 @pytest.fixture(autouse=True)
@@ -289,3 +301,58 @@ def test_a_plain_fact_fallback_is_logged_as_its_own_outcome(monkeypatch, caplog)
     assert speaker.heard == ["Fifth."]
     outcome = next(r for r in caplog.records if getattr(r, "event", "") == "radio_turn_outcome")
     assert outcome.final == "fallback"
+
+
+def quick_budget(**changes):
+    """Budgets short enough for a test: stand by at 0.05 s, give up at 0.4 s."""
+    budget = ReplyBudgetConfig(
+        gpu_stand_by_s=0.05, gpu_limit_s=0.4, cpu_stand_by_s=0.05, cpu_limit_s=0.4,
+    ).model_copy(update=changes)
+    config = AppConfig()
+    return config.model_copy(update={
+        "conversation": config.conversation.model_copy(update={"reply_budget": budget})
+    })
+
+
+def test_a_slow_answer_is_preceded_by_stand_by(monkeypatch, caplog):
+    speaker, cues = Speaker(), Cues(recorded={("stand_by", "en")})
+    with caplog.at_level(logging.INFO):
+        run_turn(monkeypatch, behaviour="slow", speaker=speaker, cues=cues,
+                 config=quick_budget())
+    assert cues.played == ["stand_by:en"] and speaker.heard == ["Fifth."]
+    assert any(getattr(r, "event", "") == "radio_stand_by" for r in caplog.records)
+
+
+def test_an_answer_past_the_limit_is_dropped_with_a_status_line(monkeypatch, caplog):
+    speaker, cues = Speaker(), Cues(recorded={("stand_by", "en")})
+    with caplog.at_level(logging.INFO):
+        engineer = run_turn(monkeypatch, behaviour="too_slow", speaker=speaker, cues=cues,
+                            config=quick_budget())
+    assert engineer.cancelled  # The model request is abandoned, freeing llama-server.
+    assert cues.played == ["stand_by:en"]
+    assert speaker.heard == ["Can't get that one, ask again."]
+    finished = next(r for r in caplog.records if getattr(r, "event", "") == "radio_turn_finished")
+    assert finished.outcome == "reply_time_limit"
+
+
+def test_stand_by_is_never_synthesized_live(monkeypatch):
+    speaker = Speaker()
+    run_turn(monkeypatch, behaviour="slow", speaker=speaker, cues=Cues(), config=quick_budget())
+    assert speaker.heard == ["Fifth."]
+
+
+@pytest.mark.parametrize(("compute", "stands_by"), [("gpu", False), ("cpu", True)])
+def test_the_budget_follows_where_the_model_runs(monkeypatch, compute, stands_by):
+    cues = Cues(recorded={("stand_by", "en")})
+    config = quick_budget(gpu_stand_by_s=1.0, gpu_limit_s=1.5)
+    run_turn(monkeypatch, behaviour="slow", speaker=Speaker(), cues=cues, config=config,
+             compute=compute)
+    assert (cues.played == ["stand_by:en"]) is stands_by
+
+
+def test_a_budget_must_stand_by_before_its_limit():
+    with pytest.raises(ValueError, match="shorter than limit_s"):
+        ReplyBudgetConfig(cpu_stand_by_s=30, cpu_limit_s=30)
+    budget = ReplyBudgetConfig()
+    assert budget.for_mode("gpu") == (4.0, 10.0)
+    assert budget.for_mode("cpu") == budget.for_mode("external") == (6.0, 30.0)

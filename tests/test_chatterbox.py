@@ -719,7 +719,7 @@ def test_live_composition_shares_exact_backend_and_shuts_it_down(monkeypatch, lo
         observations.append("automatic")
         await asyncio.sleep(0)
 
-    async def dialogue(*args):
+    async def dialogue(*args, **kwargs):
         assert args[5] is instances[0]
         observations.append("conversation")
         await asyncio.Event().wait()
@@ -787,7 +787,7 @@ def test_lost_gpu_is_spoken_and_the_session_continues(monkeypatch, component, la
         # Neither watcher may end the session once its work is done.
         await asyncio.sleep(0.05)
 
-    async def dialogue(*args):
+    async def dialogue(*args, **kwargs):
         await asyncio.Event().wait()
 
     live = "race_engineer.application.live_conversation."
