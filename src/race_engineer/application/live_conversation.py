@@ -18,6 +18,7 @@ from race_engineer.conversation.factory import conversation_planner
 from race_engineer.conversation.live import LiveRaceState, LiveTelemetryUnavailable
 from race_engineer.conversation.runtime import ConversationServer
 from race_engineer.conversation.session import ConversationSession
+from race_engineer.conversation.status_lines import STATUS_LINES, StatusLine
 from race_engineer.core.contracts import PlaybackResult, RaceContext, SpeechIntent, Utterance
 from race_engineer.core.conversation import ConversationReply, RadioLanguage
 from race_engineer.core.enums import PlaybackStatus
@@ -55,6 +56,8 @@ from race_engineer.tts.chatterbox import ChatterboxAnnouncementEngine, Chatterbo
 from race_engineer.tts.live_radio import LiveRadio
 
 _LOGGER = logging.getLogger(__name__)
+# A status line that can't start within this time is dropped for the error cue.
+_STATUS_TTL_S = 10.0
 
 
 class LiveBridge:
@@ -224,6 +227,32 @@ async def live_dialogue(
     recent_dialogue: deque[str] = deque(maxlen=config.conversation.history_entry_limit)
     history_epoch = state.epoch
     turn_sequence = 0
+
+    async def say_status(line: StatusLine, language: RadioLanguage) -> str:
+        """Play a status line, or the error cue when no voice can; return what was heard."""
+        voice = speaker
+        if voice is not None:
+            status = ConversationReply(
+                language=language,
+                text=STATUS_LINES[line][language],
+                status="unavailable",
+                session_id="radio-status",
+                source_sequence=0,
+                mode="live",
+            )
+            spoken = False
+
+            async def play() -> None:
+                nonlocal spoken
+                spoken = (await voice.speak(status)).played
+
+            # The radio's own epoch: a status line belongs to no telemetry session.
+            if await radio.answer(play, radio.epoch, _STATUS_TTL_S) == "completed" and spoken:
+                return "status"
+        # Phase 2 step 3 gives the voice-unavailable case its own cue.
+        if cues is not None and await cues.play("close"):
+            return "cue"
+        return "none"
     microphone: PushToTalkMicrophone | None = None
     run_id = uuid.uuid4().hex
     session_outcome = "completed"
@@ -311,6 +340,11 @@ async def live_dialogue(
             )
             trace_token = trace.activate()
             trace.event("radio_ready")
+            # Every press ends with something the driver hears: the answer, or else a
+            # status line or cue played in the finally block below.
+            pressed = heard = ending = False
+            status_line: StatusLine = "cant_get"
+            turn_language = reply_language or config.conversation.default_language
             try:
                 capture = asyncio.create_task(_capture(microphone, state, radio, control, cues))
                 try:
@@ -326,10 +360,17 @@ async def live_dialogue(
                         "Capture interrupted by a radio call or telemetry change. Please ask again."
                     )
                     trace.finish("capture_interrupted")
+                    pressed = True
+                    status_line = (
+                        "go_ahead_again"
+                        if state.available and state.epoch == history_epoch
+                        else "lost_telemetry"
+                    )
                     continue
                 if audio is None:
                     trace.finish("capture_ended")
                     return
+                pressed = True
                 started = time.perf_counter()
                 trace.event(
                     "radio_capture_completed",
@@ -358,7 +399,10 @@ async def live_dialogue(
                     reason=transcript.reason,
                     asr_elapsed_ms=transcript.elapsed_ms,
                 )
+                if transcript.language is not None and reply_language is None:
+                    turn_language = transcript.language
                 if transcript.status != "transcribed":
+                    status_line = "say_again"
                     trace.finish("no_question", reason=transcript.reason or transcript.status)
                     print(f"No question submitted: {transcript.reason or transcript.status}.")
                     if control:
@@ -518,13 +562,28 @@ async def live_dialogue(
                     trace: RadioTrace = trace,
                     action: Callable[[], Awaitable[None]] = deliver,
                     queued_at: float = queued_at,
+                    delivery: dict[str, str] = delivery,
                 ) -> None:
                     with trace.bind():
                         trace.event(
                             "radio_delivery_started",
                             queue_wait_ms=round((time.perf_counter() - queued_at) * 1000, 3),
                         )
-                        await action()
+                        # The radio swallows a failed job, so note which status line fits.
+                        try:
+                            await action()
+                        except LiveTelemetryUnavailable:
+                            delivery["status_line"] = "lost_telemetry"
+                            raise
+                        except (
+                            ContextEngineerError,
+                            GroundingError,
+                            IntelligenceBoundaryError,
+                            LocalIntelligenceError,
+                            TelemetryMemoryError,
+                        ):
+                            delivery["status_line"] = "cant_get"
+                            raise
 
                 trace.event("radio_answer_queued")
                 with radio_stage("radio_delivery"):
@@ -535,6 +594,22 @@ async def live_dialogue(
                     delivery["outcome"] if outcome == "completed" else outcome,
                     radio_outcome=outcome,
                 )
+                heard = delivery["outcome"] == "spoken" or (
+                    delivery["outcome"] == "text_only" and speaker is None and control is None
+                )
+                if outcome == "muted":
+                    heard = True  # The driver muted the radio; play nothing.
+                elif delivery.get("status_line") == "cant_get":
+                    status_line = "cant_get"
+                elif (
+                    outcome == "invalidated"
+                    or delivery.get("status_line") == "lost_telemetry"
+                    or state.epoch != epoch
+                    or not state.available
+                ):
+                    status_line = "lost_telemetry"
+                elif outcome != "completed" or delivery["outcome"] == "not_played":
+                    status_line = "missed"
                 if outcome != "completed" or delivery["outcome"] == "not_played":
                     failure_outcome = outcome if outcome != "completed" else "not_played"
                     print(
@@ -556,6 +631,7 @@ async def live_dialogue(
                     flush=True,
                 )
             except LiveTelemetryUnavailable as error:
+                status_line = "lost_telemetry"
                 trace.finish("telemetry_unavailable", reason=error_code(error))
                 if session is not None:
                     session.reset()
@@ -579,6 +655,11 @@ async def live_dialogue(
                         "notice", "The engineer couldn't process that safely. Please ask again."
                     )
             except SpeechInputError as error:
+                # A busy radio means the driver is already hearing something.
+                pressed = str(error) != "radio_busy_release_and_retry"
+                status_line = (
+                    "lost_telemetry" if str(error) == "live_telemetry_unavailable" else "say_again"
+                )
                 trace.finish("speech_input_failed", reason=error_code(error))
                 print(f"Speech input: {error}. Release the key before trying again.")
                 if control:
@@ -602,6 +683,7 @@ async def live_dialogue(
                         ),
                     )
             except BaseException as error:
+                ending = True
                 trace.finish(
                     "cancelled"
                     if isinstance(error, asyncio.CancelledError)
@@ -610,7 +692,21 @@ async def live_dialogue(
                 )
                 raise
             finally:
-                trace.deactivate(trace_token)
+                try:
+                    if pressed and not ending:
+                        muted = control is not None and control.muted.is_set()
+                        final = (
+                            "answered" if heard
+                            else "muted" if muted
+                            else await say_status(status_line, turn_language)
+                        )
+                        trace.event(
+                            "radio_turn_outcome",
+                            final=final,
+                            status_line=None if heard or muted else status_line,
+                        )
+                finally:
+                    trace.deactivate(trace_token)
     except BaseException as error:
         session_outcome = "cancelled" if isinstance(error, asyncio.CancelledError) else "failed"
         session_reason = error_code(error)

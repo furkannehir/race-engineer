@@ -59,6 +59,11 @@ class LiveRadio:
         self._result_sink = result_sink
         self._engine_unavailable_reason = engine_unavailable_reason
 
+    @property
+    def epoch(self) -> int:
+        """The current generation; jobs from an older one are dropped."""
+        return self._epoch
+
     def set_muted(self, muted: bool) -> None:
         """Drop, never defer, muted speech; keep telemetry and capture running."""
         self._muted = muted
