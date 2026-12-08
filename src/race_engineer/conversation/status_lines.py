@@ -14,14 +14,14 @@ STATUS_LINES: dict[StatusLine, dict[RadioLanguage, str]] = {
     # Nothing clear was heard.
     "say_again": {"en": "Say again?", "tr": "Tekrar söyler misin?"},
     # The engineer couldn't produce a safe answer.
-    "cant_get": {"en": "Can't get that one, ask again.", "tr": "Bunu alamadım, tekrar sor."},
+    "cant_get": {"en": "Can't get that one, ask again.", "tr": "Anlamadım, tekrar sor."},
     # Telemetry was lost or the session changed during the turn.
     "lost_telemetry": {
         "en": "Lost telemetry, ask again.",
         "tr": "Telemetri kesildi, tekrar sor.",
     },
     # An answer existed but expired before it could play.
-    "missed": {"en": "Missed that one, ask again.", "tr": "Onu kaçırdım, tekrar sor."},
+    "missed": {"en": "Missed that one, ask again.", "tr": "Duyamadım, tekrar sor."},
     # A critical call took the radio while the driver was talking.
     "go_ahead_again": {"en": "Go ahead again.", "tr": "Tekrar söyle."},
 }

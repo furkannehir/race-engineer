@@ -154,7 +154,7 @@ def one_clean_press():
         ("telemetry_lost", ["Lost telemetry, ask again."]),
         ("reply_expired", ["Missed that one, ask again."]),
         ("ptt_released_early", ["Say again?"]),
-        ("turkish", ["Bunu alamadım, tekrar sor."]),
+        ("turkish", ["Anlamadım, tekrar sor."]),
     ],
 )
 def test_every_press_ends_with_something_the_driver_hears(monkeypatch, caplog, case, heard):
