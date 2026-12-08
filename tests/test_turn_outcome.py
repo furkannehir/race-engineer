@@ -109,11 +109,21 @@ class Speaker:
 
 
 class Cues:
-    def __init__(self):
+    """The cue player; `recorded` lists the status lines it has pre-rendered."""
+
+    def __init__(self, recorded=()):
+        self.recorded = set(recorded)
         self.played: list[str] = []
 
     async def play(self, cue):
         self.played.append(cue)
+        return True
+
+    def has_status_line(self, line, language):
+        return (line, language) in self.recorded
+
+    async def play_status_line(self, line, language):
+        self.played.append(f"{line}:{language}")
         return True
 
 
@@ -257,3 +267,15 @@ def test_a_critical_call_during_the_question_is_followed_by_go_ahead_again(monke
         assert speaker.heard == ["Go ahead again."]
 
     asyncio.run(asyncio.wait_for(run(), 2))
+
+
+def test_a_recorded_status_line_plays_without_the_voice(monkeypatch):
+    speaker, cues = Speaker(), Cues(recorded={("cant_get", "en")})
+    run_turn(monkeypatch, behaviour="model_failed", speaker=speaker, cues=cues)
+    assert cues.played == ["cant_get:en"] and speaker.heard == []
+
+
+def test_a_recorded_status_line_still_plays_when_the_voice_is_down(monkeypatch):
+    cues = Cues(recorded={("lost_telemetry", "en")})
+    run_turn(monkeypatch, behaviour="telemetry_lost", speaker=None, cues=cues)
+    assert cues.played == ["lost_telemetry:en"]

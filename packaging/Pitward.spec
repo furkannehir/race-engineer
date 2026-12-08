@@ -23,6 +23,8 @@ datas = [
     ),
     (str(SRC / "race_engineer/stt/assets/radio-open.wav"), "race_engineer/stt/assets"),
     (str(SRC / "race_engineer/stt/assets/radio-close.wav"), "race_engineer/stt/assets"),
+    # Pre-recorded status lines (scripts/build_status_lines.py).
+    (str(SRC / "race_engineer/stt/assets/status-*.wav"), "race_engineer/stt/assets"),
 ]
 datas += collect_data_files("qtawesome", includes=["fonts/materialdesignicons6-*"])
 

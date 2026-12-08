@@ -1,0 +1,118 @@
+{
+  "schema_version": "pitward-status-lines.v1",
+  "voice": {
+    "chatterbox": "0.1.7",
+    "model_revision": "5bb1f6ee58e50c3b8d408bc82a6d3740c2db6e18",
+    "model_variant": "v2"
+  },
+  "lines": [
+    {
+      "line": "say_again",
+      "language": "en",
+      "text": "Say again?",
+      "file": "status-say-again-en.wav",
+      "sha256": "2ee9dd774f1c91254cdb449f055e0a3321dd5f7919e4f06dc965a02e92078d50",
+      "duration_s": 0.658,
+      "take": 5
+    },
+    {
+      "line": "say_again",
+      "language": "tr",
+      "text": "Tekrar s\u00f6yler misin?",
+      "file": "status-say-again-tr.wav",
+      "sha256": "8f7b693c491a94f95caf05c21dd153e95e0aaaa09e3c203acaec6f4d65aa807e",
+      "duration_s": 2.952,
+      "take": 2
+    },
+    {
+      "line": "cant_get",
+      "language": "en",
+      "text": "Can't get that one, ask again.",
+      "file": "status-cant-get-en.wav",
+      "sha256": "55d01faf34cd1c606fa05f78ae5950b6be815f760c8a9622eab0368513be75aa",
+      "duration_s": 1.448,
+      "take": 4
+    },
+    {
+      "line": "cant_get",
+      "language": "tr",
+      "text": "Anlamad\u0131m, tekrar sor.",
+      "file": "status-cant-get-tr.wav",
+      "sha256": "013c7534161a11134e8224070f77e6b96349c1ff4d97cf74c7b07db70dcad04d",
+      "duration_s": 1.379,
+      "take": 0
+    },
+    {
+      "line": "lost_telemetry",
+      "language": "en",
+      "text": "Lost telemetry, ask again.",
+      "file": "status-lost-telemetry-en.wav",
+      "sha256": "efe955912ab9053731bb48ee46f78e44dc8214f64c3189e6804787ca817ab514",
+      "duration_s": 1.691,
+      "take": 7
+    },
+    {
+      "line": "lost_telemetry",
+      "language": "tr",
+      "text": "Telemetri kesildi, tekrar sor.",
+      "file": "status-lost-telemetry-tr.wav",
+      "sha256": "1b318d300b52478b99b1b3d4a4154b3507e00ec7b27eb2dbdbfbd6c3debb1f07",
+      "duration_s": 2.11,
+      "take": 3
+    },
+    {
+      "line": "missed",
+      "language": "en",
+      "text": "Missed that one, ask again.",
+      "file": "status-missed-en.wav",
+      "sha256": "1bf6634bfdc7f60c5eca3625cbcbad83c1845e399c38f162a3a9d1d0b4486ce6",
+      "duration_s": 1.17,
+      "take": 5
+    },
+    {
+      "line": "missed",
+      "language": "tr",
+      "text": "Duyamad\u0131m, tekrar sor.",
+      "file": "status-missed-tr.wav",
+      "sha256": "ef56e9795206ac889e6077277811a614225d60d25634e27aaa29c87c9b5a60e7",
+      "duration_s": 1.43,
+      "take": 7
+    },
+    {
+      "line": "go_ahead_again",
+      "language": "en",
+      "text": "Go ahead again.",
+      "file": "status-go-ahead-again-en.wav",
+      "sha256": "3d3a566df6ba9b283a4f5471698c7cf3f6eeaa40a1ef61efbb07332b4a0ad41a",
+      "duration_s": 0.573,
+      "take": 0
+    },
+    {
+      "line": "go_ahead_again",
+      "language": "tr",
+      "text": "\u015eimdi tekrar sor.",
+      "file": "status-go-ahead-again-tr.wav",
+      "sha256": "4c74d4be637370e72a4775a134d0f0f045a7d72478d3747ca6d808eba7272c07",
+      "duration_s": 1.426,
+      "take": 5
+    },
+    {
+      "line": "stand_by",
+      "language": "en",
+      "text": "Stand by.",
+      "file": "status-stand-by-en.wav",
+      "sha256": "fc3791344de09433926eabb997748bf1056b43c25d878990d24b6e11d832ce45",
+      "duration_s": 1.202,
+      "take": 0
+    },
+    {
+      "line": "stand_by",
+      "language": "tr",
+      "text": "Biraz bekle.",
+      "file": "status-stand-by-tr.wav",
+      "sha256": "7222ec3426a05c467923e0240a57612f1fb1fba3ae3f3b24b7e9332334ec4f59",
+      "duration_s": 2.347,
+      "take": 3
+    }
+  ]
+}

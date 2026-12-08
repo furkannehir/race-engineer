@@ -32,3 +32,22 @@ The experiment variants, intermediate audio and HTML previews have been removed.
 selected WAV pair, unchanged MP3 source and single reproducible builder are retained. The MP3
 is a source asset, excluded from the installed runtime package; only the WAVs and this README
 are packaged.
+
+## Status lines
+
+`status-*.wav` are short spoken lines ("Say again?", "Stand by.") for a push-to-talk turn
+that has no answer, in English and Turkish. They play through the cue player at the
+speech volume, so they start instantly and still work when the voice worker is down.
+
+They were recorded once in the built-in Chatterbox voice (Chatterbox 0.1.7 and the pinned
+MIT-licensed ResembleAI/chatterbox model) by `scripts/build_status_lines.py`. The script
+keeps a take only when it isn't longer than its words justify and speech recognition hears
+its words. `status-lines.json` records each line's text, take, length and sha256, and the
+voice that recorded it. A test fails when a line's wording or the voice changes without a
+new recording:
+
+```powershell
+.\data\tts-chatterbox\runtime\Scripts\python.exe scripts\build_status_lines.py
+```
+
+Mono PCM16 at 48 kHz, at most 5 s each.

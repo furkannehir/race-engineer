@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from race_engineer.stt.radio_cues import RadioCuePlayer, render_radio_cue
+from race_engineer.stt.radio_cues import RadioCuePlayer, render_radio_cue, render_status_line
 
 
 def test_packaged_cues_are_distinct_bounded_pcm_and_preserve_original_gain():
@@ -211,3 +211,44 @@ def test_live_capture_keeps_radio_claimed_through_both_cues():
 
     asyncio.run(run())
     assert events == ["input_started", "open", "recording", "input_stopped", "close"]
+
+
+def test_status_lines_play_at_the_speech_volume_and_a_missing_one_changes_nothing(monkeypatch):
+    streams = []
+    speech = struct.pack("<h", 10_000) * 4800
+    recorded = {"status-cant-get-en.wav": speech}
+    monkeypatch.setattr(
+        "race_engineer.stt.radio_cues._load_status_pcm", lambda name: recorded.get(name)
+    )
+
+    class Stream:
+        def __init__(self, **kwargs):
+            self.chunks = []
+            streams.append(self)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def write(self, data):
+            self.chunks.append(data)
+            return False
+
+    monkeypatch.setattr(
+        "race_engineer.stt.radio_cues._sounddevice",
+        lambda: SimpleNamespace(RawOutputStream=Stream),
+    )
+    assert render_status_line("say_again", "tr") is None
+
+    async def run():
+        player = RadioCuePlayer(volume=0.8)
+        assert not player.has_status_line("say_again", "tr")
+        assert not await player.play_status_line("say_again", "tr")
+        assert player.has_status_line("cant_get", "en")
+        assert await player.play_status_line("cant_get", "en")
+
+    asyncio.run(run())
+    assert len(streams) == 1
+    assert b"".join(streams[0].chunks) == struct.pack("<h", 8000) * 4800

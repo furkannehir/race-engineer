@@ -230,6 +230,18 @@ async def live_dialogue(
 
     async def say_status(line: StatusLine, language: RadioLanguage) -> str:
         """Play a status line, or the error cue when no voice can; return what was heard."""
+        # The radio's own epoch: a status line belongs to no telemetry session.
+        recordings = cues
+        if recordings is not None and recordings.has_status_line(line, language):
+            played = False
+
+            async def play_recording() -> None:
+                nonlocal played
+                played = await recordings.play_status_line(line, language)
+
+            completed = await radio.answer(play_recording, radio.epoch, _STATUS_TTL_S)
+            if completed == "completed" and played:
+                return "status"
         voice = speaker
         if voice is not None:
             status = ConversationReply(
@@ -246,7 +258,6 @@ async def live_dialogue(
                 nonlocal spoken
                 spoken = (await voice.speak(status)).played
 
-            # The radio's own epoch: a status line belongs to no telemetry session.
             if await radio.answer(play, radio.epoch, _STATUS_TTL_S) == "completed" and spoken:
                 return "status"
         # Phase 2 step 3 gives the voice-unavailable case its own cue.
