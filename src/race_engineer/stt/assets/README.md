@@ -33,6 +33,18 @@ selected WAV pair, unchanged MP3 source and single reproducible builder are reta
 is a source asset, excluded from the installed runtime package; only the WAVs and this README
 are packaged.
 
+## Error cue
+
+`radio-error.wav` plays when a push-to-talk turn has no answer and no voice to say so,
+for example when the voice worker is down. Two falling tones (660 Hz, then 440 Hz) sit over
+the soft closing squelch, so it can't be mistaken for the push-to-talk beep. It's 460 ms,
+mono PCM16 at 48 kHz, with the same 0.23 peak cap as the other cues. It's fully procedural,
+so it needs no MP3 decoder:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\build_radio_cues.py --cue error --replace
+```
+
 ## Status lines
 
 `status-*.wav` are short spoken lines ("Say again?", "Stand by.") for a push-to-talk turn

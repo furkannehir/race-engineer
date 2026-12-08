@@ -260,8 +260,7 @@ async def live_dialogue(
 
             if await radio.answer(play, radio.epoch, _STATUS_TTL_S) == "completed" and spoken:
                 return "status"
-        # Phase 2 step 3 gives the voice-unavailable case its own cue.
-        if cues is not None and await cues.play("close"):
+        if cues is not None and await cues.play("error"):
             return "cue"
         return "none"
     microphone: PushToTalkMicrophone | None = None

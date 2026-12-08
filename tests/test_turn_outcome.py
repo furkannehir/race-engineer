@@ -188,7 +188,7 @@ def test_without_a_voice_the_press_ends_with_a_cue(monkeypatch, caplog):
     cues = Cues()
     with caplog.at_level(logging.INFO):
         run_turn(monkeypatch, behaviour="model_failed", speaker=None, cues=cues)
-    assert cues.played == ["close"]
+    assert cues.played == ["error"]
     outcome = next(r for r in caplog.records if getattr(r, "event", "") == "radio_turn_outcome")
     assert (outcome.final, outcome.status_line) == ("cue", "cant_get")
 
@@ -200,7 +200,7 @@ def test_a_status_line_that_cannot_play_falls_back_to_the_cue(monkeypatch):
 
     cues = Cues()
     run_turn(monkeypatch, behaviour="model_failed", speaker=Broken(), cues=cues)
-    assert cues.played == ["close"]
+    assert cues.played == ["error"]
 
 
 def test_a_muted_radio_stays_silent(monkeypatch):

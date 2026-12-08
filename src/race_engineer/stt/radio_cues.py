@@ -17,7 +17,8 @@ from typing import Any, Literal
 from race_engineer.conversation.status_lines import StatusLine, status_asset
 from race_engineer.core.conversation import RadioLanguage
 
-RadioCue = Literal["open", "close"]
+# "error": the engineer has no voice to answer with.
+RadioCue = Literal["open", "close", "error"]
 
 _LOGGER = logging.getLogger(__name__)
 _SAMPLE_RATE_HZ = 48_000
@@ -26,6 +27,7 @@ _STATUS_MAX_S = 5
 _CUE_ASSETS: dict[RadioCue, str] = {
     "open": "radio-open.wav",
     "close": "radio-close.wav",
+    "error": "radio-error.wav",
 }
 
 

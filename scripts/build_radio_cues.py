@@ -1,4 +1,7 @@
-"""Rebuild the selected soft-squelch/beep pair, reversing the beep for release."""
+"""Rebuild the selected soft-squelch/beep pair, reversing the beep for release.
+
+`--cue error` builds only the voice-unavailable cue, which needs no MP3 decoder.
+"""
 
 import argparse
 import importlib
@@ -105,6 +108,31 @@ def mixed(static: bytes, beep: list[float], offset_s: float) -> bytes:
     return pcm(fade([value * gain for value in output]))
 
 
+def error_cue() -> bytes:
+    """Two falling tones over the closing squelch: clearly not the push-to-talk beep.
+
+    Plays when the engineer has no voice to answer with.
+    """
+    tones = []
+    for frequency, duration in ((660.0, 0.13), (440.0, 0.19)):
+        count = round(RATE * duration)
+        tones += fade(
+            [math.sin(2 * math.pi * frequency * index / RATE) for index in range(count)],
+            0.012,
+        )
+        tones += [0.0] * round(RATE * 0.045)
+    squelch = soft_squelch(closing=True)
+    noise = struct.unpack(f"<{len(squelch) // 2}h", squelch)
+    count = max(len(tones), len(noise))
+    output = [0.0] * count
+    for index, value in enumerate(noise):
+        output[index] = value / 32768 * 0.35
+    for index, value in enumerate(tones):
+        output[index] += value * 0.17
+    gain = min(1.0, 0.23 / max(map(abs, output)))
+    return pcm(fade([value * gain for value in output]))
+
+
 def write_wav(path: Path, audio: bytes) -> None:
     with wave.open(str(path), "wb") as stream:
         stream.setnchannels(1)
@@ -118,7 +146,17 @@ def main() -> None:
     parser.add_argument("--source", type=Path, default=ASSETS / "radio_beep.mp3")
     parser.add_argument("--output", type=Path, default=ASSETS)
     parser.add_argument("--replace", action="store_true", help="replace an existing cue pair")
+    parser.add_argument("--cue", choices=("pair", "error"), default="pair")
     args = parser.parse_args()
+    if args.cue == "error":
+        target = args.output / "radio-error.wav"
+        if target.exists() and not args.replace:
+            parser.error("cue output already exists; choose another --output or use --replace")
+        args.output.mkdir(parents=True, exist_ok=True)
+        audio = error_cue()
+        write_wav(target, audio)
+        print(f"Error cue: {len(audio) / (RATE * 2):.3f}s at {target}")
+        return
     targets = {part: args.output / f"radio-{part}.wav" for part in ("open", "close")}
     if not args.replace and any(path.exists() for path in targets.values()):
         parser.error("cue output already exists; choose another --output or use --replace")

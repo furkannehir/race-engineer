@@ -1,6 +1,7 @@
 import asyncio
 import struct
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -23,6 +24,17 @@ def test_packaged_cues_are_distinct_bounded_pcm_and_preserve_original_gain():
     for invalid in (-0.1, 1.1, float("nan"), float("inf")):
         with pytest.raises(ValueError, match="volume"):
             render_radio_cue("open", invalid)
+
+
+def test_error_cue_is_packaged_distinct_and_bounded():
+    error = render_radio_cue("error")
+    assert len(error) == round(48_000 * 0.46) * 2
+    assert error not in {render_radio_cue("open"), render_radio_cue("close")}
+    peak = max(abs(value) for value in struct.unpack(f"<{len(error) // 2}h", error))
+    # The same 0.23 full-scale ceiling as the push-to-talk cues.
+    assert 0 < peak <= round(0.23 * 32767)
+    spec = (Path(__file__).parents[1] / "packaging/Pitward.spec").read_text(encoding="utf-8")
+    assert "race_engineer/stt/assets/radio-error.wav" in spec
 
 
 def test_cue_player_uses_selected_output_and_drops_muted_or_disabled_audio(monkeypatch):
