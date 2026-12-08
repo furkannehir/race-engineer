@@ -17,8 +17,8 @@ accepted for now. Turkish pronunciation and naturalness haven't been reviewed by
 listener.
 
 **TTS-003: Speech isn't real-time on CPU.** Short CPU checks took about 6.6 s (English)
-and 16 s (Turkish). Machines without NVIDIA, and every installed build today (see
-DIST-002), can miss the reply delivery budget.
+and 16 s (Turkish). Machines without NVIDIA, and installed builds until the GPU voice is
+published (DIST-002), can miss the reply delivery budget.
 
 ## Speech input
 
@@ -59,8 +59,12 @@ with a genuine blue flag is still needed to confirm real blue flags are still an
 
 ## Distribution
 
-**DIST-002: Installed builds don't use the GPU.** The installer ships only the CPU
-llama.cpp runtime and a CPU speech worker. Only source mode uses CUDA.
+**DIST-002: The GPU voice isn't published yet.** Installed builds run the dialogue
+model on the GPU but the voice on CPU (TTS-003). Publishing the GPU speech worker needs:
+1. the NVIDIA CUDA Toolkit terms reviewed, then `cuda_runtime_terms_reviewed` set in
+   `distribution/release-clearance.json`;
+2. the two parts uploaded under a `speech-runtime-cuda-1` release;
+3. the manifest entry that `scripts/build_speech_runtime.py` writes.
 
 **DIST-001: Clean-machine acceptance is pending for the frozen speech worker.** The fix
 for the 0.1.0 startup failure (Transformers source files and dependency metadata in the

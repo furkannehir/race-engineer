@@ -19,13 +19,22 @@ from `src/race_engineer/assets/components.v1.json` into
 Settings, logs and the SQLite database live under `%LOCALAPPDATA%\Pitward` (or
 `PITWARD_DATA_DIR`).
 
-**Component set 4** contains llama.cpp b12088 (CPU build), Ministral 3 3B Instruct 2512
+**Component set 5** contains llama.cpp b12088 (CPU build), Ministral 3 3B Instruct 2512
 Q4_K_M, Qwen3-ASR 0.6B and the five Chatterbox Multilingual V2 assets. A fresh setup
-downloads about 7.0 GB.
+downloads about 7.0 GB. Where an NVIDIA driver is installed (`nvcuda.dll`), it adds the
+CUDA 12.4 llama.cpp build and NVIDIA's CUDA runtime DLLs, about 0.68 GB. The panel offers
+them as **Download GPU acceleration**; they never block a session.
 
-**Installed builds run on CPU.** `Installation.apply_to` forces the CPU conversation
-runtime, and the release workflow builds the TTS worker with `--backend cpu`. Source mode
-uses CUDA. CPU race latency is not established.
+**GPU and CPU.** Once the CUDA runtime is installed, the dialogue model runs on the GPU
+and falls back to CPU when it can't, with a panel notice that gives the reason:
+- At each session start, Pitward reads free GPU memory with `nvidia-smi`. It keeps the
+  model on CPU if it wouldn't leave room for iRacing: 1 GiB while iRacing runs, 3 GiB
+  before it starts.
+- If the GPU server dies mid-session, it restarts on CPU and the engineer says so.
+
+The packaged speech worker is CPU-only. The GPU speech worker is built by
+`scripts/build_speech_runtime.py` and downloads in two parts, but isn't published yet
+(DIST-002). Once installed, it follows the same memory check and restart rules.
 
 **Model migrations.** The manifest's `model_migrations` list names retired artifacts for
 every supported upgrade path. After the new model loads and verifies, Pitward deletes the
@@ -123,7 +132,7 @@ folder. The upgrade doesn't run the uninstaller, so models, settings and history
    [the website README](../website/pitward-downloads/README.md)). It enables links only
    when the target release has all expected assets.
 
-Release creation is blocked while either field in `distribution/release-clearance.json`
+Release creation is blocked while any field in `distribution/release-clearance.json`
 is false. Change a field only after the license review it refers to is complete. Each
 release has a record in [releases/](releases/).
 
