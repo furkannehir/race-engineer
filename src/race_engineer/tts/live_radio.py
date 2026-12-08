@@ -1,6 +1,7 @@
 """One bounded audio scheduler for live automatic calls, answers, and microphone capture."""
 
 import asyncio
+import contextvars
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -198,7 +199,11 @@ class LiveRadio:
         if priority >= 90 and self._capture is not None and not self._capture.done():
             self._cancel(self._capture)
         if self._worker is None:
-            self._worker = asyncio.create_task(self._run(), name="live-radio")
+            # A clean context: whichever turn enqueues first must not become every later
+            # job's trace. Answers bind their own trace; automatic calls have none.
+            self._worker = asyncio.create_task(
+                self._run(), name="live-radio", context=contextvars.Context()
+            )
         self._wakeup.set()
         return job
 
