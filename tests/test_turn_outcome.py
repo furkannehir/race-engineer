@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from collections import Counter
 from types import SimpleNamespace
 
 import pytest
@@ -11,7 +12,7 @@ from test_speech_playback_queue import RecordingEngine
 from test_stt_audio import tone
 
 from race_engineer.application.control import LiveControl
-from race_engineer.application.live_conversation import live_dialogue
+from race_engineer.application.live_conversation import live_dialogue, session_summary
 from race_engineer.config import AppConfig, ReplyBudgetConfig, SttConfig
 from race_engineer.conversation.live import LiveRaceState
 from race_engineer.core.speech_input import SpeechInputError, Transcription
@@ -356,3 +357,30 @@ def test_a_budget_must_stand_by_before_its_limit():
     budget = ReplyBudgetConfig()
     assert budget.for_mode("gpu") == (4.0, 10.0)
     assert budget.for_mode("cpu") == budget.for_mode("external") == (6.0, 30.0)
+
+
+def test_every_non_answer_is_logged_with_its_reason_and_the_session_is_summarised(
+    monkeypatch, caplog, capsys
+):
+    with caplog.at_level(logging.INFO):
+        run_turn(monkeypatch, behaviour="model_failed", speaker=Speaker(), cues=Cues())
+    outcome = next(r for r in caplog.records if getattr(r, "event", "") == "radio_turn_outcome")
+    assert (outcome.final, outcome.turn_outcome, outcome.reason) == (
+        "status", "intelligence_failed", "model_reply_rejected"
+    )
+    finished = next(
+        r for r in caplog.records if getattr(r, "event", "") == "radio_session_finished"
+    )
+    assert (finished.questions, finished.status, finished.silence_rate) == (1, 1, 0.0)
+    assert "1 presses, 0 answered, 0 plain-fact fallback, 1 status line" in capsys.readouterr().out
+
+
+def test_session_rates_count_silence_and_fallbacks_but_not_muted_presses():
+    summary = session_summary(
+        Counter(answered=5, fallback=2, status=1, cue=1, none=1, muted=3)
+    )
+    assert summary["questions"] == 10 and summary["muted"] == 3
+    assert (summary["silence_rate"], summary["fallback_rate"], summary["status_rate"]) == (
+        0.1, 0.2, 0.2
+    )
+    assert session_summary(Counter())["silence_rate"] == 0.0

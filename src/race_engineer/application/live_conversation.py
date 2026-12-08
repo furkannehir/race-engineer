@@ -4,7 +4,7 @@ import asyncio
 import logging
 import time
 import uuid
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from datetime import UTC, datetime
@@ -225,6 +225,20 @@ async def _capture(
         radio.release_capture()
 
 
+def session_summary(finals: Counter[str]) -> dict[str, int | float]:
+    """Counts and rates of how presses ended. Muted presses aren't questions."""
+    questions = sum(count for final, count in finals.items() if final != "muted")
+    rate = (lambda count: round(count / questions, 3)) if questions else (lambda _: 0.0)
+    return {
+        "questions": questions,
+        **{final: finals[final] for final in ("answered", "fallback", "status", "cue", "muted")},
+        "silent": finals["none"],
+        "silence_rate": rate(finals["none"]),
+        "fallback_rate": rate(finals["fallback"]),
+        "status_rate": rate(finals["status"] + finals["cue"]),
+    }
+
+
 async def live_dialogue(
     config: AppConfig,
     stt: SttConfig,
@@ -298,6 +312,8 @@ async def live_dialogue(
     run_id = uuid.uuid4().hex
     session_outcome = "completed"
     session_reason: str | None = None
+    # Final outcome of every press: answered, fallback, status, cue, muted or none.
+    finals: Counter[str] = Counter()
     _LOGGER.info(
         "live radio diagnostics started",
         extra={
@@ -772,10 +788,13 @@ async def live_dialogue(
                             else "muted" if muted
                             else await say_status(status_line, turn_language)
                         )
+                        finals[final] += 1
                         trace.event(
                             "radio_turn_outcome",
                             final=final,
                             status_line=None if heard or muted else status_line,
+                            turn_outcome=trace.outcome,
+                            reason=trace.reason,
                         )
                 finally:
                     trace.deactivate(trace_token)
@@ -786,6 +805,7 @@ async def live_dialogue(
     finally:
         if microphone is not None:
             await microphone.aclose()
+        summary = session_summary(finals)
         _LOGGER.info(
             "live radio diagnostics ended",
             extra={
@@ -793,8 +813,18 @@ async def live_dialogue(
                 "run_id": run_id,
                 "outcome": session_outcome,
                 "reason": session_reason,
+                **summary,
             },
         )
+        if summary["questions"]:
+            print(
+                f"Radio session: {summary['questions']} presses, "
+                f"{finals['answered']} answered, {finals['fallback']} plain-fact fallback, "
+                f"{finals['status']} status line, {finals['cue']} error cue, "
+                f"{finals['none']} silent. Silence rate {summary['silence_rate']:.0%}, "
+                f"fallback rate {summary['fallback_rate']:.0%}.",
+                flush=True,
+            )
 
 
 # Spoken once per lost component, in the language the engineer answers in.

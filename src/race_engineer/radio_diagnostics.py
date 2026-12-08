@@ -30,6 +30,9 @@ class RadioTrace:
     scope: dict[str, object] = field(default_factory=dict)
     started: float = field(default_factory=time.perf_counter)
     finished: bool = False
+    # How the turn ended and why, for the turn's final outcome record.
+    outcome: str | None = None
+    reason: object = None
 
     @contextmanager
     def bind(self) -> Iterator[None]:
@@ -67,6 +70,7 @@ class RadioTrace:
     def finish(self, outcome: str, **fields: object) -> None:
         if not self.finished:
             self.finished = True
+            self.outcome, self.reason = outcome, fields.get("reason")
             self.event("radio_turn_finished", outcome=outcome, **fields)
 
 
