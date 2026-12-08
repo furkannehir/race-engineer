@@ -1,11 +1,12 @@
 import asyncio
 import struct
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from race_engineer.stt.radio_cues import RadioCuePlayer, render_radio_cue
+from race_engineer.stt.radio_cues import RadioCuePlayer, render_radio_cue, render_status_line
 
 
 def test_packaged_cues_are_distinct_bounded_pcm_and_preserve_original_gain():
@@ -23,6 +24,17 @@ def test_packaged_cues_are_distinct_bounded_pcm_and_preserve_original_gain():
     for invalid in (-0.1, 1.1, float("nan"), float("inf")):
         with pytest.raises(ValueError, match="volume"):
             render_radio_cue("open", invalid)
+
+
+def test_error_cue_is_packaged_distinct_and_bounded():
+    error = render_radio_cue("error")
+    assert len(error) == round(48_000 * 0.46) * 2
+    assert error not in {render_radio_cue("open"), render_radio_cue("close")}
+    peak = max(abs(value) for value in struct.unpack(f"<{len(error) // 2}h", error))
+    # The same 0.23 full-scale ceiling as the push-to-talk cues.
+    assert 0 < peak <= round(0.23 * 32767)
+    spec = (Path(__file__).parents[1] / "packaging/Pitward.spec").read_text(encoding="utf-8")
+    assert "race_engineer/stt/assets/radio-error.wav" in spec
 
 
 def test_cue_player_uses_selected_output_and_drops_muted_or_disabled_audio(monkeypatch):
@@ -211,3 +223,44 @@ def test_live_capture_keeps_radio_claimed_through_both_cues():
 
     asyncio.run(run())
     assert events == ["input_started", "open", "recording", "input_stopped", "close"]
+
+
+def test_status_lines_play_at_the_speech_volume_and_a_missing_one_changes_nothing(monkeypatch):
+    streams = []
+    speech = struct.pack("<h", 10_000) * 4800
+    recorded = {"status-cant-get-en.wav": speech}
+    monkeypatch.setattr(
+        "race_engineer.stt.radio_cues._load_status_pcm", lambda name: recorded.get(name)
+    )
+
+    class Stream:
+        def __init__(self, **kwargs):
+            self.chunks = []
+            streams.append(self)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def write(self, data):
+            self.chunks.append(data)
+            return False
+
+    monkeypatch.setattr(
+        "race_engineer.stt.radio_cues._sounddevice",
+        lambda: SimpleNamespace(RawOutputStream=Stream),
+    )
+    assert render_status_line("say_again", "tr") is None
+
+    async def run():
+        player = RadioCuePlayer(volume=0.8)
+        assert not player.has_status_line("say_again", "tr")
+        assert not await player.play_status_line("say_again", "tr")
+        assert player.has_status_line("cant_get", "en")
+        assert await player.play_status_line("cant_get", "en")
+
+    asyncio.run(run())
+    assert len(streams) == 1
+    assert b"".join(streams[0].chunks) == struct.pack("<h", 8000) * 4800

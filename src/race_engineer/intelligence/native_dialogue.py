@@ -4,7 +4,9 @@ import asyncio
 import http.client
 import json
 import re
+import socket
 from collections import deque
+from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
@@ -186,6 +188,7 @@ class LocalDialogueModel:
         self.tools = TOOLS if tools is None else tools
         self.completion_without_tools = completion_without_tools
         self.generation = dict(generation or {})
+        self._connection: http.client.HTTPConnection | None = None
         if set(self.generation) - {
             "temperature",
             "top_p",
@@ -226,6 +229,7 @@ class LocalDialogueModel:
         connection = http.client.HTTPConnection(
             "127.0.0.1", self.config.port, timeout=self.config.timeout_s
         )
+        self._connection = connection
         try:
             connection.request(
                 "POST", "/v1/chat/completions", body, {"Content-Type": "application/json"}
@@ -296,16 +300,31 @@ class LocalDialogueModel:
         except (ValueError, TypeError, KeyError, IndexError, AttributeError) as error:
             raise LocalIntelligenceError("dialogue_response_invalid") from error
         finally:
+            self._connection = None
             connection.close()
+
+    def _abort(self) -> None:
+        """Drop an abandoned request's connection, so llama-server stops generating.
+
+        Its single slot would otherwise stay busy and delay the driver's next question.
+        """
+        connection = self._connection
+        if connection is not None and connection.sock is not None:
+            with suppress(OSError):
+                connection.sock.shutdown(socket.SHUT_RDWR)
 
     async def request(self, messages: Messages, *, tool_choice: ToolChoice) -> ChatReply:
         radio_event("radio_model_request", model=self.config.model, tool_choice=tool_choice)
         try:
             with radio_stage("response" if tool_choice == "none" else "context"):
-                reply = await asyncio.wait_for(
-                    asyncio.to_thread(self._request, messages, tool_choice),
-                    timeout=self.config.timeout_s,
-                )
+                try:
+                    reply = await asyncio.wait_for(
+                        asyncio.to_thread(self._request, messages, tool_choice),
+                        timeout=self.config.timeout_s,
+                    )
+                except (TimeoutError, asyncio.CancelledError):
+                    self._abort()
+                    raise
                 radio_text(
                     "radio_model_draft",
                     reply.content,
@@ -337,6 +356,7 @@ class NativeToolDialogue:
         self.capabilities = DeterministicRaceCapabilities(memory)
         self.history: deque[Messages] = deque(maxlen=config.history_turns)
         self.last_prepared: PreparedEngineerResponse | None = None
+        self.last_fallback = False
         self.pending_messages: Messages = []
         self.pending_calls: Calls = ()
         self.pending_evidence: Evidence = ()
@@ -362,6 +382,26 @@ class NativeToolDialogue:
 
     def direct_reply(self, selected: Calls) -> str | None:
         return None
+
+    def fact_fallback(self, evidence: Evidence, language: str) -> str | None:
+        """A plain sentence from the tool facts, for when both drafts fail; None if none."""
+        return None
+
+    def _try_fact_fallback(
+        self, turn: DriverTurn, evidence: Evidence, unknowns: tuple[str, ...]
+    ) -> GroundedResponse | None:
+        language = turn.reply_language or turn.asr_language or "en"
+        speech = self.fact_fallback(evidence, language) if evidence else None
+        if speech is None:
+            return None
+        try:
+            answer = self._ground(turn, speech, evidence, unknowns, fresh_evidence=evidence)
+        except (ValidationError, GroundingError, LocalIntelligenceError) as error:
+            radio_event("radio_fact_fallback_rejected", reason=error_code(error))
+            return None
+        self.last_fallback = True
+        radio_event("radio_fact_fallback", evidence_ids=answer.evidence_ids)
+        return answer
 
     def retry_selection(self, selected: Calls, error: BaseException) -> bool:
         return False
@@ -758,6 +798,7 @@ class NativeToolDialogue:
     async def respond(self, turn: DriverTurn, *, commit: bool = True) -> GroundedResponse:
         self.last_trace = []
         self.last_prepared = None
+        self.last_fallback = False
         self.pending_messages = []
         self.pending_calls = ()
         self.pending_evidence = ()
@@ -842,7 +883,12 @@ class NativeToolDialogue:
                 radio_event("radio_draft_rejected", reason=error_code(error), attempt=attempt + 1)
                 self.last_trace.append({"stage": "validation", "reason": error_code(error)})
                 if attempt:
-                    raise LocalIntelligenceError("dialogue_reply_invalid") from error
+                    # Both drafts failed: speak the facts plainly rather than nothing.
+                    fallback = self._try_fact_fallback(turn, fresh, unknowns) if selected else None
+                    if fallback is None:
+                        raise LocalIntelligenceError("dialogue_reply_invalid") from error
+                    answer = fallback
+                    break
                 reset_selection = self.retry_selection(selected, error)
                 repair_system = (
                     system

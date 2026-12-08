@@ -14,14 +14,20 @@ from collections.abc import Callable
 from functools import cache
 from typing import Any, Literal
 
-RadioCue = Literal["open", "close"]
+from race_engineer.conversation.status_lines import StatusLine, status_asset
+from race_engineer.core.conversation import RadioLanguage
+
+# "error": the engineer has no voice to answer with.
+RadioCue = Literal["open", "close", "error"]
 
 _LOGGER = logging.getLogger(__name__)
 _SAMPLE_RATE_HZ = 48_000
 _CHUNK_BYTES = _SAMPLE_RATE_HZ // 50 * 2  # Check cancellation between 20 ms writes.
+_STATUS_MAX_S = 5
 _CUE_ASSETS: dict[RadioCue, str] = {
     "open": "radio-open.wav",
     "close": "radio-close.wav",
+    "error": "radio-error.wav",
 }
 
 
@@ -29,18 +35,14 @@ def _sounddevice() -> Any:
     return importlib.import_module("sounddevice")
 
 
-@cache
-def _load_cue_pcm(cue: RadioCue) -> bytes:
-    asset = importlib.resources.files("race_engineer.stt").joinpath(
-        "assets", _CUE_ASSETS[cue]
-    )
-    with wave.open(io.BytesIO(asset.read_bytes()), "rb") as stream:
+def _read_pcm(data: bytes, max_s: float) -> bytes:
+    with wave.open(io.BytesIO(data), "rb") as stream:
         if (
             stream.getnchannels() != 1
             or stream.getsampwidth() != 2
             or stream.getframerate() != _SAMPLE_RATE_HZ
             or stream.getcomptype() != "NONE"
-            or not 0 < stream.getnframes() <= _SAMPLE_RATE_HZ
+            or not 0 < stream.getnframes() <= _SAMPLE_RATE_HZ * max_s
         ):
             raise ValueError("invalid packaged radio cue format or duration")
         pcm = stream.readframes(stream.getnframes())
@@ -49,11 +51,37 @@ def _load_cue_pcm(cue: RadioCue) -> bytes:
         return pcm
 
 
+def _asset(name: str) -> Any:
+    return importlib.resources.files("race_engineer.stt").joinpath("assets", name)
+
+
+@cache
+def _load_cue_pcm(cue: RadioCue) -> bytes:
+    return _read_pcm(_asset(_CUE_ASSETS[cue]).read_bytes(), 1)
+
+
+@cache
+def _load_status_pcm(name: str) -> bytes | None:
+    asset = _asset(name)
+    return _read_pcm(asset.read_bytes(), _STATUS_MAX_S) if asset.is_file() else None
+
+
 def render_radio_cue(cue: RadioCue, volume: float = 1.0) -> bytes:
     """Read a packaged mono PCM16 cue, preserving its original gain."""
+    return _scaled(_load_cue_pcm(cue), volume)
+
+
+def render_status_line(
+    line: StatusLine, language: RadioLanguage, volume: float = 1.0
+) -> bytes | None:
+    """A pre-rendered status line at the speech volume, or None if it isn't packaged."""
+    pcm = _load_status_pcm(status_asset(line, language))
+    return None if pcm is None else _scaled(pcm, volume)
+
+
+def _scaled(pcm: bytes, volume: float) -> bytes:
     if not math.isfinite(volume) or not 0 <= volume <= 1:
         raise ValueError("radio cue volume must be between zero and one")
-    pcm = _load_cue_pcm(cue)
     values = array("h", pcm)
     if sys.byteorder != "little":
         values.byteswap()
@@ -83,8 +111,7 @@ class RadioCuePlayer:
         self._available = True
         self._lock = asyncio.Lock()
 
-    def _play_blocking(self, cue: RadioCue, cancelled: threading.Event) -> bool:
-        pcm = render_radio_cue(cue, self._volume)
+    def _play_blocking(self, pcm: bytes, cancelled: threading.Event) -> bool:
         if cancelled.is_set() or self._muted():
             return False
         sd = _sounddevice()
@@ -115,13 +142,29 @@ class RadioCuePlayer:
         )
 
     async def play(self, cue: RadioCue) -> bool:
+        return await self._play(lambda: render_radio_cue(cue, self._volume))
+
+    def has_status_line(self, line: StatusLine, language: RadioLanguage) -> bool:
+        return render_status_line(line, language) is not None
+
+    async def play_status_line(self, line: StatusLine, language: RadioLanguage) -> bool:
+        """Play a pre-rendered status line; False if it isn't packaged or can't play."""
+        if not self.has_status_line(line, language):
+            return False
+        return await self._play(
+            lambda: render_status_line(line, language, self._volume) or b""
+        )
+
+    async def _play(self, render: Callable[[], bytes]) -> bool:
         if not self._enabled or not self._available or not self._volume or self._muted():
             return False
         async with self._lock:
             if not self._available or self._muted():
                 return False
             cancelled = threading.Event()
-            worker = asyncio.create_task(asyncio.to_thread(self._play_blocking, cue, cancelled))
+            worker = asyncio.create_task(
+                asyncio.to_thread(lambda: self._play_blocking(render(), cancelled))
+            )
             try:
                 return await asyncio.shield(worker)
             except asyncio.CancelledError:

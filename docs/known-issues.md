@@ -29,11 +29,12 @@ English and Turkish samples before tuning or switching engines.
 
 ## Dialogue
 
-**INT-017: Valid replies are rejected, and the driver hears nothing.** The reply check
-rejects correctly rounded numbers ("1.6 seconds" for a 1.6347 s gap), spoken numbers
-("one point six"), number words in idioms ("one corner at a time", "first-class"), and
-bare gaps with no unit. After two rejections the driver gets only a screen notice. "Fifth
-place" is also rewritten to "P5 place".
+**INT-017: Valid replies are rejected.** The reply check rejects correctly rounded
+numbers ("1.6 seconds" for a 1.6347 s gap), spoken numbers ("one point six"), number words
+in idioms ("one corner at a time", "first-class"), and bare gaps with no unit. After two
+rejections the driver hears the plain reading ("Gap behind, 1.6 seconds.") or, when
+there's no reading to fall back on, "Can't get that one, ask again." "Fifth place" is also
+rewritten to "P5 place".
 
 **INT-018: Turkish understanding is unfinished.** A Turkish radio check can be
 classified as unsupported information, and some Turkish replies reverse ahead and behind

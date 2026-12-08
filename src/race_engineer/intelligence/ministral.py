@@ -35,6 +35,11 @@ class MinistralEngineer(EngineerOrchestrator):
         self._grounded: GroundedResponse | None = None
         self._spoken_evidence: Evidence = ()
 
+    @property
+    def used_fact_fallback(self) -> bool:
+        """Whether the last prepared reply is the plain fact fallback."""
+        return self._engine is not None and self._engine.last_fallback
+
     async def prepare(self, turn: DriverTurn) -> PreparedEngineerResponse:
         self._pending = None
         self._grounded = None

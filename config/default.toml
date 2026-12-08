@@ -76,12 +76,21 @@ adapter = "llama-cpp"
 context_planner = "ministral-native-v1"
 model = "mistralai/Ministral-3-3B-Instruct-2512"
 port = 8092
-timeout_s = 30.0
+# One model request. The whole answer is limited by [conversation.reply_budget].
+timeout_s = 25.0
 history_turns = 6
 max_snapshot_age_s = 3.0
 # Queue + speech preparation budget. Latest live telemetry must still be fresh.
 reply_delivery_timeout_s = 15.0
 default_language = "en"
+
+[conversation.reply_budget]
+# "Stand by" plays after stand_by_s; at limit_s the turn ends with a status line.
+# Chosen by where the dialogue model runs. CPU covers a session's first, uncached answer.
+gpu_stand_by_s = 4.0
+gpu_limit_s = 10.0
+cpu_stand_by_s = 6.0
+cpu_limit_s = 30.0
 
 # Ministral runs on NVIDIA/CUDA. Qwen3-ASR stays on CPU; Chatterbox selects its own device.
 # CPU mode is explicit; never silently reuse a different server or switch model/backend.

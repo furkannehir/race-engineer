@@ -16,6 +16,7 @@ from race_engineer.core.intelligence import (
     EvidenceReference,
     GroundedResponse,
 )
+from race_engineer.intelligence.fact_fallback import fallback_speech, radio_facts
 from race_engineer.intelligence.local_model import LocalIntelligenceError
 from race_engineer.intelligence.ministral_telemetry import (
     CAPABILITY_TOOLS,
@@ -25,6 +26,7 @@ from race_engineer.intelligence.ministral_telemetry import (
     extended_evidence,
     extended_references,
     number_words,
+    placeholder,
     reading_message,
 )
 from race_engineer.intelligence.native_dialogue import (
@@ -307,6 +309,22 @@ class MinistralDialogue(NativeToolDialogue):
         if self.read_tools.is_tool(selected[0].name) and not self._last_read[0]:
             return "Unavailable."
         return None
+
+    def fact_fallback(self, evidence: Evidence, language: str) -> str | None:
+        if extended_evidence(evidence):
+            tokens = {item.evidence_id: "{{" + placeholder(item) + "}}" for item in evidence}
+        else:
+            # Position and gap tools bind one reading, and their tokens are bare numbers.
+            item = evidence[0]
+            unit = (
+                "saniye" if language == "tr"
+                else "second" if item.value == 1 else "seconds"
+            )
+            tokens = {
+                item.evidence_id: "P{{position}}" if item.metric == "position"
+                else "{{gap}} " + unit
+            }
+        return fallback_speech(radio_facts(evidence, tokens, language))
 
     def bind_reading(self, speech: str, evidence: Evidence, *, language: str) -> str:
         if extended_evidence(evidence):

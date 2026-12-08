@@ -316,7 +316,7 @@ def test_live_control_stops_all_components_and_passes_config(monkeypatch):
         finally:
             closed.append("telemetry")
 
-    async def dialogue(*args):
+    async def dialogue(*args, **kwargs):
         try:
             await asyncio.Event().wait()
         finally:

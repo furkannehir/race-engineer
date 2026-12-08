@@ -418,7 +418,7 @@ def test_live_command_stops_all_components_when_stream_ends(monkeypatch):
         await asyncio.sleep(0)
         return 0
 
-    async def dialogue(*args):
+    async def dialogue(*args, **kwargs):
         try:
             await asyncio.Event().wait()
         finally:

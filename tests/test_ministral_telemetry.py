@@ -491,11 +491,20 @@ def test_history_uses_the_existing_catalog_and_query_contract(arguments):
         ReadOnlyRaceTools(memory).execute(call("query_telemetry_history", **arguments))
 
 
-@pytest.mark.parametrize("speech", ["We have 999 litres.", "Fuel is twelve litres.",
-                                    "Fuel is {{made_up}}."])
+@pytest.mark.parametrize("speech", ["Fuel is twelve litres.", "Fuel is {{made_up}}."])
 def test_unsupported_new_numbers_and_references_are_not_delivered(speech):
     app, _, _ = setup(ChatReply(None, (call("get_fuel_range"),)),
                       ChatReply(speech), ChatReply(speech))
     with pytest.raises(LocalIntelligenceError, match="dialogue_reply_invalid"):
         asyncio.run(app.respond(ask(app, "Fuel situation?")))
+    assert not app.history and not app._delivered_extended
+
+
+def test_invented_fuel_figure_is_replaced_by_the_plain_reading():
+    wrong = "We have 999 litres."
+    app, _, _ = setup(ChatReply(None, (call("get_fuel_range"),)),
+                      ChatReply(wrong), ChatReply(wrong))
+    answer = asyncio.run(app.respond(ask(app, "Fuel situation?"), commit=False))
+    assert answer.text == "Fuel range, 12 laps of fuel. Fuel, 24 litres."
+    assert app.last_fallback and "999" not in answer.text
     assert not app.history and not app._delivered_extended

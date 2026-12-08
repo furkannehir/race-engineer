@@ -166,8 +166,11 @@ Driver profile and history:
 
 `config/default.toml` is the source default. Paths are relative to the working directory.
 
-- `[conversation]`: `timeout_s`, `history_turns` (0–12), `max_snapshot_age_s` (telemetry
-  freshness, 3 s), `reply_delivery_timeout_s` (queue and synthesis budget, 15 s).
+- `[conversation]`: `timeout_s` (one model request, 25 s), `history_turns` (0–12),
+  `max_snapshot_age_s` (telemetry freshness, 3 s), `reply_delivery_timeout_s` (queue and
+  synthesis budget, 15 s).
+- `[conversation.reply_budget]`: when "Stand by" plays and when the turn gives up, per
+  compute mode (`gpu_stand_by_s`, `gpu_limit_s`, `cpu_stand_by_s`, `cpu_limit_s`).
 - `[conversation.runtime]`: `mode` (`gpu` or `cpu`), executable and model paths,
   `context_size`, `fallback_to_cpu`.
 - `[stt]`: `language` (`auto`, `en`, `tr`), `ptt_key`, `max_capture_s`, `sample_rate_hz`.
@@ -193,9 +196,12 @@ worker logs its device, precision and allocator memory at readiness.
 
 Common problems:
 
-- **PTT returns to ready without an answer:** the notice says whether PTT was released
-  before the opening cue ended, the stream delivered no audio, or capture failed. Check
-  the device and Windows microphone permissions.
+- **"Say again?" without an answer:** the notice says whether PTT was released before
+  the opening cue ended, the stream delivered no audio, or capture failed. Check the
+  device and Windows microphone permissions.
+- **How often presses go unanswered:** each turn's `radio_turn_outcome` names its final
+  outcome and reason, and `radio_session_finished` has the session's silence and fallback
+  rates.
 - **"Speech unavailable":** the TTS worker failed to start. The `tts_*` reason code in
   the log says why; telemetry and text replies keep running.
 - **Replies are slow or expire:** check the `compute` mode in the log. CPU dialogue and CPU
