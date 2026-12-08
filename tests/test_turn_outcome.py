@@ -63,6 +63,7 @@ class Engineer:
 
     def __init__(self, state, behaviour):
         self.state, self.behaviour = state, behaviour
+        self.used_fact_fallback = behaviour == "fact_fallback"
 
     async def prepare(self, turn):
         if self.behaviour == "model_failed":
@@ -279,3 +280,12 @@ def test_a_recorded_status_line_still_plays_when_the_voice_is_down(monkeypatch):
     cues = Cues(recorded={("lost_telemetry", "en")})
     run_turn(monkeypatch, behaviour="telemetry_lost", speaker=None, cues=cues)
     assert cues.played == ["lost_telemetry:en"]
+
+
+def test_a_plain_fact_fallback_is_logged_as_its_own_outcome(monkeypatch, caplog):
+    speaker = Speaker()
+    with caplog.at_level(logging.INFO):
+        run_turn(monkeypatch, behaviour="fact_fallback", speaker=speaker, cues=Cues())
+    assert speaker.heard == ["Fifth."]
+    outcome = next(r for r in caplog.records if getattr(r, "event", "") == "radio_turn_outcome")
+    assert outcome.final == "fallback"

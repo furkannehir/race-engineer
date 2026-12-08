@@ -705,8 +705,9 @@ async def live_dialogue(
                 try:
                     if pressed and not ending:
                         muted = control is not None and control.muted.is_set()
+                        fallback = getattr(intelligence, "used_fact_fallback", False)
                         final = (
-                            "answered" if heard
+                            ("fallback" if fallback else "answered") if heard
                             else "muted" if muted
                             else await say_status(status_line, turn_language)
                         )

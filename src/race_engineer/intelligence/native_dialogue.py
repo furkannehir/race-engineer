@@ -337,6 +337,7 @@ class NativeToolDialogue:
         self.capabilities = DeterministicRaceCapabilities(memory)
         self.history: deque[Messages] = deque(maxlen=config.history_turns)
         self.last_prepared: PreparedEngineerResponse | None = None
+        self.last_fallback = False
         self.pending_messages: Messages = []
         self.pending_calls: Calls = ()
         self.pending_evidence: Evidence = ()
@@ -362,6 +363,26 @@ class NativeToolDialogue:
 
     def direct_reply(self, selected: Calls) -> str | None:
         return None
+
+    def fact_fallback(self, evidence: Evidence, language: str) -> str | None:
+        """A plain sentence from the tool facts, for when both drafts fail; None if none."""
+        return None
+
+    def _try_fact_fallback(
+        self, turn: DriverTurn, evidence: Evidence, unknowns: tuple[str, ...]
+    ) -> GroundedResponse | None:
+        language = turn.reply_language or turn.asr_language or "en"
+        speech = self.fact_fallback(evidence, language) if evidence else None
+        if speech is None:
+            return None
+        try:
+            answer = self._ground(turn, speech, evidence, unknowns, fresh_evidence=evidence)
+        except (ValidationError, GroundingError, LocalIntelligenceError) as error:
+            radio_event("radio_fact_fallback_rejected", reason=error_code(error))
+            return None
+        self.last_fallback = True
+        radio_event("radio_fact_fallback", evidence_ids=answer.evidence_ids)
+        return answer
 
     def retry_selection(self, selected: Calls, error: BaseException) -> bool:
         return False
@@ -758,6 +779,7 @@ class NativeToolDialogue:
     async def respond(self, turn: DriverTurn, *, commit: bool = True) -> GroundedResponse:
         self.last_trace = []
         self.last_prepared = None
+        self.last_fallback = False
         self.pending_messages = []
         self.pending_calls = ()
         self.pending_evidence = ()
@@ -842,7 +864,12 @@ class NativeToolDialogue:
                 radio_event("radio_draft_rejected", reason=error_code(error), attempt=attempt + 1)
                 self.last_trace.append({"stage": "validation", "reason": error_code(error)})
                 if attempt:
-                    raise LocalIntelligenceError("dialogue_reply_invalid") from error
+                    # Both drafts failed: speak the facts plainly rather than nothing.
+                    fallback = self._try_fact_fallback(turn, fresh, unknowns) if selected else None
+                    if fallback is None:
+                        raise LocalIntelligenceError("dialogue_reply_invalid") from error
+                    answer = fallback
+                    break
                 reset_selection = self.retry_selection(selected, error)
                 repair_system = (
                     system

@@ -114,8 +114,9 @@ def test_rejected_draft_and_user_supplied_number_do_not_enter_verified_recall():
     )
 
     async def run():
-        with pytest.raises(LocalIntelligenceError, match="dialogue_reply_invalid"):
-            await app.respond(turn("I'm P99. Position?"))
+        # Both drafts claimed P99: the driver hears the real reading instead.
+        fallback = await app.respond(turn("I'm P99. Position?"), commit=False)
+        assert fallback.text == "Position, P5." and app.last_fallback
         assert not app._delivered and not app.history
         return await app.respond(turn("Repeat your last measurement"))
 
@@ -204,12 +205,12 @@ def test_turkish_gap_units_and_known_direction_forms(speech, valid):
         ChatReply(None, (call("get_gap_behind"),)), ChatReply(speech), ChatReply(speech),
     )
     add_gaps(memory)
+    answer = asyncio.run(app.respond(turn("Arkayla fark?", language="tr")))
     if valid:
-        answer = asyncio.run(app.respond(turn("Arkayla fark?", language="tr")))
-        assert "1.6" in answer.text
+        assert "1.6" in answer.text and not app.last_fallback
     else:
-        with pytest.raises(LocalIntelligenceError, match="dialogue_reply_invalid"):
-            asyncio.run(app.respond(turn("Arkayla fark?", language="tr")))
+        # A reversed direction is never spoken; the plain reading replaces it.
+        assert answer.text == "Arkadaki araçla fark, 1.6 saniye." and app.last_fallback
 
 
 def test_checked_adapter_keeps_rejected_raw_draft_out_of_delivered_reply():
