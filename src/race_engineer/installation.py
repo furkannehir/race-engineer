@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from race_engineer import components
 from race_engineer.config import AppConfig
 from race_engineer.tts_metadata import MODEL_RELATIVE, model_files
 
@@ -73,22 +74,80 @@ class Installation:
             data_root = working_root / "data"
         return cls(is_frozen, install_root, resources, data_root)
 
+    def _cuda_artifacts(self, folder: str) -> tuple[components.Artifact, ...]:
+        """The NVIDIA-only artifacts under one components folder."""
+        _, artifacts = components.load_manifest()
+        return tuple(
+            a for a in artifacts
+            if a.optional == "nvidia" and a.destination.parts[:1] == (folder,)
+        )
+
+    def _tts_worker(self) -> tuple[Path, bool]:
+        """The downloaded CUDA speech worker when installed, else the packaged CPU one.
+
+        The flag says whether the worker can use a GPU.
+        """
+        for artifact in self._cuda_artifacts("workers"):
+            if artifact.required is not None and components.artifact_installed(
+                self.components_root, artifact
+            ):
+                return self.components_root / artifact.destination / artifact.required, True
+        return self.install_root / "workers/PitwardTTSWorker/PitwardTTSWorker.exe", False
+
+    def pending_downloads(
+        self, environ: dict[str, str] | None = None
+    ) -> tuple[components.Artifact, ...]:
+        """Manifest artifacts this machine should have but doesn't, in download order."""
+        if not self.frozen:
+            return ()
+        _, artifacts = components.load_manifest()
+        nvidia = components.nvidia_driver_present(environ)
+        return tuple(
+            a for a in components.applicable(artifacts, nvidia=nvidia)
+            if not components.artifact_installed(self.components_root, a)
+        )
+
+    def missing_gpu_components(
+        self, environ: dict[str, str] | None = None
+    ) -> tuple[components.Artifact, ...]:
+        """GPU components this NVIDIA machine could use but doesn't have yet.
+
+        They never block a session: without them the engineer runs on CPU.
+        """
+        return tuple(a for a in self.pending_downloads(environ) if a.optional == "nvidia")
+
     def apply_to(self, config: AppConfig) -> AppConfig:
         """Resolve packaged runtime and writable paths without changing source-mode config."""
         if not self.frozen:
             return config
-        components = self.components_root
-        conversation = components / "conversation"
-        stt = components / "stt"
+        root = self.components_root
+        conversation = root / "conversation"
+        stt = root / "stt"
         workers = self.install_root / "workers"
-        runtime = config.conversation.runtime.model_copy(
-            update={
-                # The released component manifest still contains only the CPU
-                # runtime. Do not apply repository-only CUDA paths to an .exe.
+        tts_worker, cuda_speech = self._tts_worker()
+        cuda = self._cuda_artifacts("conversation")
+        if cuda and all(components.artifact_installed(root, a) for a in cuda):
+            base = next(a for a in cuda if a.overlay_of is None)
+            assert base.required is not None
+            compute: dict[str, object] = {
+                "mode": "gpu",
+                "accelerated_executable_path": root / base.destination / base.required,
+                "accelerated_backend": "cuda",
+                "device": "CUDA0",
+                # Unlike source mode, an installed build must keep working when the
+                # GPU or driver can't run the CUDA build: fall back with a reason.
+                "fallback_to_cpu": True,
+            }
+        else:
+            compute = {
                 "mode": "cpu",
                 "accelerated_executable_path": None,
                 "accelerated_backend": None,
                 "device": None,
+            }
+        runtime = config.conversation.runtime.model_copy(
+            update={
+                **compute,
                 "cpu_executable_path": conversation
                 / config.conversation.runtime.cpu_executable_path.parent.name
                 / config.conversation.runtime.cpu_executable_path.name,
@@ -114,10 +173,9 @@ class Installation:
                 ),
                 "tts": config.tts.model_copy(
                     update={
-                        "worker_path": workers
-                        / "PitwardTTSWorker"
-                        / "PitwardTTSWorker.exe",
-                        "model_path": components / MODEL_RELATIVE,
+                        "worker_path": tts_worker,
+                        "device": config.tts.device if cuda_speech else "cpu",
+                        "model_path": root / MODEL_RELATIVE,
                     }
                 ),
             }
@@ -127,8 +185,15 @@ class Installation:
         """Return packaged runtime files that must exist before a live session can start."""
         if not self.frozen:
             return ()
+        runtime = config.conversation.runtime
+        accelerated = (
+            (runtime.accelerated_executable_path,)
+            if runtime.mode == "gpu" and runtime.accelerated_executable_path is not None
+            else ()
+        )
         candidates: tuple[Path, ...] = (
-            config.conversation.runtime.cpu_executable_path,
+            runtime.cpu_executable_path,
+            *accelerated,
             config.conversation.runtime.model_path,
             config.stt.worker_path
             or self.install_root / "workers/PitwardSTTWorker/PitwardSTTWorker.exe",

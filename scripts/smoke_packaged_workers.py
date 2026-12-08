@@ -15,7 +15,15 @@ from race_engineer.stt.qwen import QwenSpeechRecognizer
 from race_engineer.tts.chatterbox import ChatterboxAnnouncementEngine, ChatterboxSpeechBackend
 
 
-async def smoke(package: Path, config_path: Path, *, stt: bool, tts: bool) -> None:
+async def smoke(
+    package: Path,
+    config_path: Path,
+    *,
+    stt: bool,
+    tts: bool,
+    tts_worker: Path | None = None,
+    require_cuda: bool = False,
+) -> None:
     config = load_config(config_path)
     if stt:
         recognizer = QwenSpeechRecognizer(
@@ -40,13 +48,17 @@ async def smoke(package: Path, config_path: Path, *, stt: bool, tts: bool) -> No
         speaker = ChatterboxSpeechBackend(
             config.tts.model_copy(
                 update={
-                    "worker_path": package / "workers/PitwardTTSWorker/PitwardTTSWorker.exe",
-                    "startup_timeout_s": 120.0,
+                    "worker_path": tts_worker
+                    or package / "workers/PitwardTTSWorker/PitwardTTSWorker.exe",
+                    "startup_timeout_s": 180.0,
+                    # Otherwise a broken CUDA worker would pass by speaking on CPU.
+                    **({"device": "cuda", "fallback_to_cpu": False} if require_cuda else {}),
                 }
             )
         )
         try:
             await speaker.start()
+            print(f"Packaged TTS worker runs on {speaker.effective_device}.")
             pid = speaker.worker_pid
             automatic = ChatterboxAnnouncementEngine(speaker)
             for language, text in (("en", "Radio check."), ("tr", "Telsiz kontrolü.")):
@@ -82,6 +94,8 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--package", type=Path, default=Path("build/package/dist/Pitward"))
     parser.add_argument("--config", type=Path, default=Path("config/default.toml"))
+    parser.add_argument("--tts-worker", type=Path, help="TTS worker outside the package")
+    parser.add_argument("--require-cuda", action="store_true", help="fail if TTS runs on CPU")
     parser.add_argument("--skip-stt", action="store_true")
     parser.add_argument("--skip-tts", action="store_true")
     args = parser.parse_args()
@@ -93,6 +107,8 @@ def main() -> int:
             args.config.resolve(),
             stt=not args.skip_stt,
             tts=not args.skip_tts,
+            tts_worker=args.tts_worker.resolve() if args.tts_worker else None,
+            require_cuda=args.require_cuda,
         )
     )
     return 0

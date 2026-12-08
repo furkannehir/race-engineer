@@ -31,8 +31,10 @@ class ChatterboxSpeechBackend:
         *,
         notice: Callable[[str], None] | None = None,
         activity: Callable[[str], None] | None = None,
+        fits_gpu: Callable[[TtsConfig], bool] | None = None,
     ) -> None:
         self._config = config
+        self._fits_gpu = fits_gpu
         self._notice = notice
         self._activity_sink = activity
         self._process: asyncio.subprocess.Process | None = None
@@ -40,6 +42,8 @@ class ChatterboxSpeechBackend:
         self._failed: str | None = None
         self._closed = False
         self._sequence = 0
+        self._recovering = False
+        self._cpu_only = False
         self.effective_device: str | None = None
         self.effective_precision: str | None = None
 
@@ -93,11 +97,59 @@ class ChatterboxSpeechBackend:
         self._process.stdin.write(data)
         await self._process.stdin.drain()
 
+    def _replaceable(self, error: BaseException) -> bool:
+        """Whether this error means a GPU worker died that recover_on_cpu will replace."""
+        return (
+            isinstance(error, SpeechOutputError)
+            and str(error) == "tts_worker_exited"
+            and self._recovering
+            and self.effective_device == "cuda"
+        )
+
+    async def recover_on_cpu(self) -> bool:
+        """Wait for a running GPU worker to die, then replace it with a CPU worker.
+
+        Returns False when there is nothing to replace: a CPU worker, a required GPU, a
+        session that is closing, or a worker that was stopped for misbehaving. The caller
+        owns this startup, so an interruptible radio job can't cancel it.
+        """
+        process = self._process
+        if (
+            process is None
+            or self.effective_device != "cuda"
+            or not self._config.fallback_to_cpu
+        ):
+            return False
+        self._recovering = True
+        try:
+            await process.wait()
+            async with self._lock:
+                if self._closed or self._failed is not None:
+                    return False
+                _LOGGER.warning(
+                    "GPU speech worker exited; restarting on CPU",
+                    extra={
+                        "event": "tts_compute_fallback",
+                        "reason": "gpu_process_exited",
+                        "exit_code": process.returncode,
+                    },
+                )
+                await self._stop()
+                self.effective_device = None
+                self._cpu_only = True
+                await self._ensure_started()
+                return True
+        finally:
+            self._recovering = False
+
     async def _start(self) -> None:
         if self._closed:
             raise SpeechOutputError("tts_closed")
         if self._failed is not None:
             raise SpeechOutputError(self._failed)
+        if self._process is None and self._recovering and self.effective_device == "cuda":
+            # The dead GPU worker's CPU replacement hasn't started yet.
+            raise SpeechOutputError("tts_worker_exited")
         if self._process is not None:
             if self._process.returncode is not None:
                 raise SpeechOutputError("tts_worker_exited")
@@ -118,12 +170,22 @@ class ChatterboxSpeechBackend:
             if worker
             else [str(runtime.resolve()), "-u", "-m", "race_engineer.tts.chatterbox_worker"]
         )
+        device = self._config.device
+        low_vram = (
+            device == "auto"
+            and not self._cpu_only
+            and self._config.fallback_to_cpu
+            and self._fits_gpu is not None
+            and not await asyncio.to_thread(self._fits_gpu, self._config)
+        )
+        if low_vram or self._cpu_only:
+            device = "cpu"
         arguments = [
             *command,
             "--model",
             str(self._config.model_path.resolve()),
             "--device",
-            self._config.device,
+            device,
             "--precision",
             self._config.precision,
             "--threads",
@@ -196,8 +258,12 @@ class ChatterboxSpeechBackend:
             raise SpeechOutputError("tts_precision_invalid")
         if self.effective_device == "cpu":
             self._report(
-                "Chatterbox is using FP32 CPU (selected or CUDA unavailable/insufficient memory); "
-                "real-time speech performance is not guaranteed."
+                "Not enough free GPU memory for the voice, using CPU; speech will be slower."
+                if low_vram
+                else "The GPU voice stopped. Using CPU; speech will be slower."
+                if self._cpu_only
+                else "Chatterbox is using FP32 CPU (selected or CUDA unavailable/insufficient "
+                "memory); real-time speech performance is not guaranteed."
             )
         elif ready.get("warning"):
             self._report(str(ready["warning"]))
@@ -223,6 +289,8 @@ class ChatterboxSpeechBackend:
             await asyncio.wait_for(self._start(), self._config.startup_timeout_s)
         except BaseException as error:
             await self._stop()
+            if self._replaceable(error):
+                raise
             self._failed = (
                 str(error)
                 if isinstance(error, SpeechOutputError)
@@ -246,6 +314,15 @@ class ChatterboxSpeechBackend:
     async def start(self) -> None:
         async with self._lock:
             await self._ensure_started()
+
+    @staticmethod
+    def _worker_error(error: Exception) -> SpeechOutputError:
+        if isinstance(error, SpeechOutputError):
+            return error
+        # Writing to a worker that just died fails on the pipe, before any EOF is read.
+        return SpeechOutputError(
+            "tts_worker_exited" if isinstance(error, OSError) else "tts_protocol_error"
+        )
 
     async def _cancel_request(self, identifier: int) -> None:
         await self._send({"command": "cancel", "id": identifier})
@@ -271,7 +348,10 @@ class ChatterboxSpeechBackend:
                 break
         try:
             cleanup.result()
-        except Exception:
+        except Exception as error:
+            if self._replaceable(self._worker_error(error)):
+                await self._stop()
+                return
             self._failed = "tts_cancel_failed"
             await self._stop()
             self._report(
@@ -350,9 +430,11 @@ class ChatterboxSpeechBackend:
                 self._report("Speech generation/playback timed out; telemetry continues.")
                 raise SpeechOutputError("tts_playback_timeout") from error
             except (OSError, ValueError, SpeechOutputError) as error:
-                reason = (
-                    str(error) if isinstance(error, SpeechOutputError) else "tts_protocol_error"
-                )
+                failure = self._worker_error(error)
+                reason = str(failure)
+                if self._replaceable(failure):
+                    await self._stop()
+                    raise failure from error
                 if reason in {"tts_protocol_error", "tts_worker_exited"}:
                     self._failed = reason
                     await self._stop()

@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from race_engineer import vram
 from race_engineer.config import ConversationConfig, ConversationRuntimeConfig
 from race_engineer.processes import start_owned_process
 
@@ -152,6 +153,14 @@ async def runtime_candidates(
         if not config.fallback_to_cpu:
             raise ConversationRuntimeError("configured_device_unavailable")
         return (cpu,), "configured_device_unavailable"
+    if (
+        config.fallback_to_cpu
+        and config.accelerated_backend == "cuda"
+        and not await asyncio.to_thread(
+            vram.dialogue_fits, config, _resolve(root, config.model_path)
+        )
+    ):
+        return (cpu,), "insufficient_vram"
 
     accelerated = RuntimeCandidate(
         mode="gpu",
@@ -343,6 +352,55 @@ class ConversationServer:
                     continue
                 break
         raise last_error or ConversationRuntimeError("model_startup_failed")
+
+    async def gpu_lost(self) -> bool:
+        """Wait for the owned server to exit by itself; True if it can restart on CPU."""
+        process, effective = self.process, self.effective
+        if process is None or effective is None:
+            return False
+        await process.wait()
+        if self.process is not process:
+            return False
+        recoverable = effective.mode == "gpu" and self.config.runtime.fallback_to_cpu
+        _LOGGER.error(
+            "local conversation runtime exited",
+            extra={
+                "event": "conversation_runtime_exited",
+                "mode": effective.mode,
+                "exit_code": process.returncode,
+                "recoverable": recoverable,
+            },
+        )
+        if not recoverable:
+            self.notify("notice", "The dialogue model stopped. Stop and start the engineer.")
+        return recoverable
+
+    async def restart_on_cpu(self) -> bool:
+        """Replace a lost GPU server for the rest of the session. Never raises on failure."""
+        await self._stop_process()
+        self.effective = None
+        self.notify("compute", "cpu:gpu_process_exited")
+        _LOGGER.warning(
+            "conversation accelerator lost; restarting on CPU",
+            extra={"event": "conversation_compute_fallback", "reason": "gpu_process_exited"},
+        )
+        try:
+            await self._start_candidate(_cpu_candidate(self.root, self.config.runtime))
+        except asyncio.CancelledError:
+            await self._stop_process()
+            raise
+        except ConversationRuntimeError as error:
+            await self._stop_process()
+            _LOGGER.error(
+                "conversation CPU restart failed",
+                extra={"event": "conversation_restart_failed", "reason": str(error)},
+            )
+            self.notify(
+                "notice",
+                "The dialogue model couldn't restart on CPU. Stop and start the engineer.",
+            )
+            return False
+        return True
 
     async def aclose(self) -> None:
         await self._stop_process()

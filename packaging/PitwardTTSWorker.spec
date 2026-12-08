@@ -30,6 +30,18 @@ analysis = Analysis(
     module_collection_mode={"transformers": "py"},
     noarchive=False,
 )
+# Only in a CUDA build (scripts/build_speech_runtime.py), where they are 637 MB. Nothing
+# links against them and Chatterbox never needs them: cuDNN's RNN/attention kernels, the
+# multi-GPU solver, the alternate runtime compiler, and cuRAND.
+UNUSED_CUDA = {
+    "cudnn_adv64_9.dll",
+    "cusolvermg64_11.dll",
+    "nvrtc64_120_0.alt.dll",
+    "curand64_10.dll",
+}
+analysis.binaries = [
+    entry for entry in analysis.binaries if Path(entry[0]).name.lower() not in UNUSED_CUDA
+]
 pyz = PYZ(analysis.pure)
 exe = EXE(
     pyz,

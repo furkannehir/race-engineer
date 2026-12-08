@@ -16,6 +16,12 @@ from race_engineer.conversation.runtime import (
 )
 
 
+@pytest.fixture(autouse=True)
+def unknown_gpu_memory(monkeypatch):
+    """Keep these tests independent of how full this machine's GPU is."""
+    monkeypatch.setattr("race_engineer.vram.gpu_memory", lambda: None)
+
+
 def runtime_config(tmp_path: Path, **changes: object) -> ConversationRuntimeConfig:
     values: dict[str, object] = {
         "mode": "gpu",
@@ -90,6 +96,27 @@ def test_unknown_configured_device_falls_back_to_cpu(tmp_path, monkeypatch):
     assert reason == "configured_device_unavailable"
 
 
+def test_dialogue_stays_off_a_gpu_without_room_unless_the_gpu_is_required(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "race_engineer.conversation.runtime.probe_runtime",
+        lambda *_: RuntimeProbe(("CUDA0",)),
+    )
+    seen = []
+
+    def too_full(runtime, model_path):
+        seen.append(model_path)
+        return False
+
+    monkeypatch.setattr("race_engineer.vram.dialogue_fits", too_full)
+    candidates, reason = asyncio.run(runtime_candidates(tmp_path, runtime_config(tmp_path)))
+    assert [candidate.mode for candidate in candidates] == ["cpu"]
+    assert reason == "insufficient_vram" and seen == [tmp_path / "model.gguf"]
+
+    strict = runtime_config(tmp_path, fallback_to_cpu=False)
+    candidates, reason = asyncio.run(runtime_candidates(tmp_path, strict))
+    assert [candidate.mode for candidate in candidates] == ["gpu"] and reason is None
+
+
 def test_server_command_keeps_cpu_baseline_and_allows_explicit_gpu_device(tmp_path):
     runtime = runtime_config(tmp_path, device="CUDA0", gpu_layers=24)
     config = ConversationConfig(model="local-test", port=9000, runtime=runtime)
@@ -152,6 +179,138 @@ def test_failed_accelerated_start_retries_cpu_once(tmp_path, monkeypatch):
     assert spawned == ["gpu-server.exe", "cpu-server.exe"]
     assert ("compute", "cpu:model_startup_failed") in events
     assert events[-1] == ("compute", "cpu:cpu")
+
+
+class LiveProcess:
+    """A server process that runs until the test or the owner ends it."""
+
+    def __init__(self) -> None:
+        self.returncode: int | None = None
+        self.gone = asyncio.Event()
+
+    def die(self, code: int = -1073740791) -> None:
+        self.returncode = code
+        self.gone.set()
+
+    def terminate(self) -> None:
+        self.die(0)
+
+    kill = terminate
+
+    async def wait(self) -> int | None:
+        await self.gone.wait()
+        return self.returncode
+
+
+def running_server(tmp_path, monkeypatch, *, cpu_starts=True, **changes):
+    for name in ("cpu-server.exe", "gpu-server.exe", "model.gguf"):
+        (tmp_path / name).touch()
+    if not cpu_starts:
+        (tmp_path / "cpu-server.exe").unlink()
+    config = ConversationConfig(runtime=runtime_config(tmp_path, **changes))
+    events: list[tuple[str, str]] = []
+    spawned: list[tuple[str, LiveProcess]] = []
+    monkeypatch.setattr(
+        "race_engineer.conversation.runtime.probe_runtime",
+        lambda *_: RuntimeProbe(("CUDA0",)),
+    )
+    # A dead server's port stops answering, so readiness follows the newest process.
+    monkeypatch.setattr(
+        "race_engineer.conversation.runtime.model_ready",
+        lambda *_: bool(spawned) and spawned[-1][1].returncode is None,
+    )
+
+    async def spawn(executable, *args, **kwargs):
+        del args, kwargs
+        spawned.append((Path(executable).name, LiveProcess()))
+        return spawned[-1][1]
+
+    monkeypatch.setattr("race_engineer.conversation.runtime.start_owned_process", spawn)
+    server = ConversationServer(tmp_path, config, notify=lambda *event: events.append(event))
+    return server, spawned, events
+
+
+def test_gpu_server_that_dies_mid_session_restarts_on_cpu(tmp_path, monkeypatch, caplog):
+    server, spawned, events = running_server(tmp_path, monkeypatch)
+
+    async def exercise() -> None:
+        await server.start()
+        assert events[-1] == ("compute", "gpu:cuda")
+        lost = asyncio.create_task(server.gpu_lost())
+        await asyncio.sleep(0)
+        spawned[0][1].die()
+        assert await lost
+        assert await server.restart_on_cpu()
+        assert server.effective is not None and server.effective.mode == "cpu"
+        await server.aclose()
+
+    with caplog.at_level("INFO"):
+        asyncio.run(asyncio.wait_for(exercise(), 5))
+    assert [name for name, _ in spawned] == ["gpu-server.exe", "cpu-server.exe"]
+    assert events[-2:] == [("compute", "cpu:gpu_process_exited"), ("compute", "cpu:cpu")]
+    record = next(
+        r for r in caplog.records if getattr(r, "event", "") == "conversation_runtime_exited"
+    )
+    assert record.exit_code == -1073740791 and record.recoverable is True
+
+
+@pytest.mark.parametrize("changes", [{"mode": "cpu"}, {"fallback_to_cpu": False}])
+def test_server_that_cannot_fall_back_says_the_model_stopped(tmp_path, monkeypatch, changes):
+    server, spawned, events = running_server(tmp_path, monkeypatch, **changes)
+
+    async def exercise() -> None:
+        await server.start()
+        lost = asyncio.create_task(server.gpu_lost())
+        await asyncio.sleep(0)
+        spawned[0][1].die()
+        assert not await lost
+        await server.aclose()
+
+    asyncio.run(asyncio.wait_for(exercise(), 5))
+    assert len(spawned) == 1
+    assert events[-1] == (
+        "notice", "The dialogue model stopped. Stop and start the engineer."
+    )
+
+
+def test_stopping_the_session_is_not_a_lost_server(tmp_path, monkeypatch):
+    server, spawned, events = running_server(tmp_path, monkeypatch)
+
+    async def exercise() -> None:
+        await server.start()
+        lost = asyncio.create_task(server.gpu_lost())
+        await asyncio.sleep(0)
+        await server.aclose()
+        assert not await lost
+
+    asyncio.run(asyncio.wait_for(exercise(), 5))
+    assert len(spawned) == 1 and events[-1] == ("compute", "gpu:cuda")
+
+
+def test_failed_cpu_restart_is_reported_without_ending_the_session(tmp_path, monkeypatch):
+    server, spawned, events = running_server(tmp_path, monkeypatch, cpu_starts=False)
+
+    async def exercise() -> None:
+        await server.start()
+        spawned[0][1].die()
+        assert await server.gpu_lost()
+        assert not await server.restart_on_cpu()
+        assert server.process is None
+
+    asyncio.run(asyncio.wait_for(exercise(), 5))
+    assert events[-1][0] == "notice" and "couldn't restart on CPU" in events[-1][1]
+
+
+def test_external_server_is_never_watched(tmp_path, monkeypatch):
+    server, spawned, _ = running_server(tmp_path, monkeypatch)
+    monkeypatch.setattr("race_engineer.conversation.runtime.model_ready", lambda *_: True)
+
+    async def exercise() -> None:
+        await server.start()
+        assert not await server.gpu_lost()
+
+    asyncio.run(asyncio.wait_for(exercise(), 5))
+    assert not spawned
 
 
 def test_controlled_trial_refuses_external_server_without_spawning_or_stopping_it(
