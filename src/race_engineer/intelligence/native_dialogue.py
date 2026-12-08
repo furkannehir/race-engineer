@@ -4,7 +4,9 @@ import asyncio
 import http.client
 import json
 import re
+import socket
 from collections import deque
+from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
@@ -186,6 +188,7 @@ class LocalDialogueModel:
         self.tools = TOOLS if tools is None else tools
         self.completion_without_tools = completion_without_tools
         self.generation = dict(generation or {})
+        self._connection: http.client.HTTPConnection | None = None
         if set(self.generation) - {
             "temperature",
             "top_p",
@@ -226,6 +229,7 @@ class LocalDialogueModel:
         connection = http.client.HTTPConnection(
             "127.0.0.1", self.config.port, timeout=self.config.timeout_s
         )
+        self._connection = connection
         try:
             connection.request(
                 "POST", "/v1/chat/completions", body, {"Content-Type": "application/json"}
@@ -296,16 +300,31 @@ class LocalDialogueModel:
         except (ValueError, TypeError, KeyError, IndexError, AttributeError) as error:
             raise LocalIntelligenceError("dialogue_response_invalid") from error
         finally:
+            self._connection = None
             connection.close()
+
+    def _abort(self) -> None:
+        """Drop an abandoned request's connection, so llama-server stops generating.
+
+        Its single slot would otherwise stay busy and delay the driver's next question.
+        """
+        connection = self._connection
+        if connection is not None and connection.sock is not None:
+            with suppress(OSError):
+                connection.sock.shutdown(socket.SHUT_RDWR)
 
     async def request(self, messages: Messages, *, tool_choice: ToolChoice) -> ChatReply:
         radio_event("radio_model_request", model=self.config.model, tool_choice=tool_choice)
         try:
             with radio_stage("response" if tool_choice == "none" else "context"):
-                reply = await asyncio.wait_for(
-                    asyncio.to_thread(self._request, messages, tool_choice),
-                    timeout=self.config.timeout_s,
-                )
+                try:
+                    reply = await asyncio.wait_for(
+                        asyncio.to_thread(self._request, messages, tool_choice),
+                        timeout=self.config.timeout_s,
+                    )
+                except (TimeoutError, asyncio.CancelledError):
+                    self._abort()
+                    raise
                 radio_text(
                     "radio_model_draft",
                     reply.content,
