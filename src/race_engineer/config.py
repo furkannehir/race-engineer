@@ -162,13 +162,14 @@ class ConversationRuntimeConfig(ConfigModel):
 class ReplyBudgetConfig(ConfigModel):
     """How long the driver waits for an answer, by where the dialogue model runs.
 
-    "Stand by" plays after `stand_by_s`. At `limit_s` the turn ends with a status line.
-    Measured on an RTX 5080 desktop: GPU answers 0.2-0.4 s (6.4 s worst in a live
-    practice); CPU 1.3-5.5 s warm, 19.3 s for a session's first, uncached question.
+    "Stand by" plays after `stand_by_s`. At `limit_s` the turn gives up on the model.
+    A late answer is still worth hearing: its numbers are re-read just before speaking.
+    Measured on an RTX 5080 desktop: GPU answers 0.2-0.4 s, but over 10 s in one live
+    session; CPU 1.3-5.5 s warm, 19.3 s for a session's first, uncached question.
     """
 
     gpu_stand_by_s: float = Field(default=4.0, gt=0, le=60, allow_inf_nan=False)
-    gpu_limit_s: float = Field(default=10.0, gt=0, le=120, allow_inf_nan=False)
+    gpu_limit_s: float = Field(default=25.0, gt=0, le=120, allow_inf_nan=False)
     cpu_stand_by_s: float = Field(default=6.0, gt=0, le=60, allow_inf_nan=False)
     cpu_limit_s: float = Field(default=30.0, gt=0, le=120, allow_inf_nan=False)
 

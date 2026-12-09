@@ -355,7 +355,8 @@ def test_a_budget_must_stand_by_before_its_limit():
     with pytest.raises(ValueError, match="shorter than limit_s"):
         ReplyBudgetConfig(cpu_stand_by_s=30, cpu_limit_s=30)
     budget = ReplyBudgetConfig()
-    assert budget.for_mode("gpu") == (4.0, 10.0)
+    # A slow GPU answer is still worth waiting for: it re-reads telemetry before speaking.
+    assert budget.for_mode("gpu") == (4.0, 25.0)
     assert budget.for_mode("cpu") == budget.for_mode("external") == (6.0, 30.0)
 
 

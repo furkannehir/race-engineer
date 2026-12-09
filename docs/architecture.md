@@ -150,7 +150,7 @@ priority, drops expired work, and grants the microphone a capture slot.
 Status lines are recorded once in the engineer's voice (`stt/assets/status-*.wav`), in
 English and Turkish. They play through the cue player in radio order, so they start
 instantly and work when the voice worker is down. A slow answer gets "Stand by", and
-`[conversation.reply_budget]` ends the turn with a status line at its limit: 4 s and 10 s
+`[conversation.reply_budget]` ends the turn with a status line at its limit: 4 s and 25 s
 on GPU, 6 s and 30 s on CPU. The session log ends with the silence and fallback rates.
 
 ## Speech
