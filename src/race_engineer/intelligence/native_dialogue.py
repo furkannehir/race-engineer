@@ -27,7 +27,11 @@ from race_engineer.core.intelligence import (
 )
 from race_engineer.intelligence.capabilities import DeterministicRaceCapabilities
 from race_engineer.intelligence.grounding import GroundingError, StrictEvidenceGrounder
-from race_engineer.intelligence.local_model import LocalIntelligenceError, _unique_object
+from race_engineer.intelligence.local_model import (
+    LocalIntelligenceError,
+    _request_metrics,
+    _unique_object,
+)
 from race_engineer.intelligence.native_model import NativeToolCall, function_tool
 from race_engineer.intelligence.orchestrator import PreparedEngineerResponse
 from race_engineer.intelligence.portable_engineer import (
@@ -185,6 +189,7 @@ class LocalDialogueModel:
         self.config = config
         self.reasoning_budget = reasoning_budget
         self.last_metadata: Message = {}
+        self.last_metrics: dict[str, float | int | None] = {}
         self.tools = TOOLS if tools is None else tools
         self.completion_without_tools = completion_without_tools
         self.generation = dict(generation or {})
@@ -203,6 +208,7 @@ class LocalDialogueModel:
 
     def _request(self, messages: Messages, tool_choice: ToolChoice) -> ChatReply:
         self.last_metadata = {}
+        self.last_metrics = {}
         parameters: Message = {
             "model": self.config.model,
             "messages": messages,
@@ -241,6 +247,7 @@ class LocalDialogueModel:
             if len(raw) > 65_536:
                 raise LocalIntelligenceError("dialogue_response_too_large")
             payload = json.loads(raw, object_pairs_hook=_unique_object)
+            self.last_metrics = _request_metrics(payload)
             choice = payload["choices"][0]
             self.last_metadata = {
                 "finish_reason": choice.get("finish_reason"),
@@ -325,6 +332,8 @@ class LocalDialogueModel:
                 except (TimeoutError, asyncio.CancelledError):
                     self._abort()
                     raise
+                # The server's own time, next to the stage's wall-clock time.
+                radio_event("radio_model_timing", **self.last_metrics)
                 radio_text(
                     "radio_model_draft",
                     reply.content,
