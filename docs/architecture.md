@@ -143,7 +143,8 @@ priority, drops expired work, and grants the microphone a capture slot.
 
 **Every press is heard.** Each PTT press ends with exactly one outcome the driver hears:
 - the answer;
-- a plain-fact fallback ("Gap behind, 1.6 seconds."), when the model's wording fails twice;
+- a plain-fact fallback ("Gap behind, 1.6 seconds."), when the model's wording fails twice
+  or runs past the time limit after its tools have read the data;
 - a status line, such as "Say again?" or "Lost telemetry, ask again.";
 - the error cue, when no voice can play.
 

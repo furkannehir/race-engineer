@@ -403,6 +403,24 @@ class NativeToolDialogue:
         radio_event("radio_fact_fallback", evidence_ids=answer.evidence_ids)
         return answer
 
+    def reading_in_hand(self, turn: DriverTurn) -> GroundedResponse | None:
+        """The plain facts an abandoned turn's tools had read; None if it read none.
+
+        For a turn cut off while the model was still wording its reply. The tools run
+        again here, so the facts are as current as any answer's.
+        """
+        if self.last_prepared is not None or not self.pending_calls:
+            return None
+        if self.memory.latest_context().frame.session_id != turn.session_id:
+            return None
+        _, fresh, unknowns = self._tools(self.pending_calls)
+        answer = self._try_fact_fallback(turn, fresh, unknowns)
+        if answer is None:
+            return None
+        self.pending_messages.append({"role": "assistant", "content": answer.text})
+        self.pending_evidence = fresh
+        return answer
+
     def retry_selection(self, selected: Calls, error: BaseException) -> bool:
         return False
 
@@ -844,6 +862,8 @@ class NativeToolDialogue:
                 results, evidence, unknowns = self._tools(selected)
                 current.extend([reply.message(), *results])
                 messages.extend([reply.message(), *results])
+                # Held while the reply is worded, in case the turn runs out of time.
+                self.pending_calls, self.pending_messages = selected, list(current)
                 self.last_trace.append({"stage": "tools", "results": deepcopy(results)})
                 direct = self.direct_reply(selected)
                 messages[0] = {
@@ -913,6 +933,7 @@ class NativeToolDialogue:
                     selected = ()
                     current = current[:1]
                     messages = messages[:turn_start] + current
+                    self.pending_calls, self.pending_messages = (), []
                 elif selected:
                     # Repair against a fresh read, not a value/predicate that
                     # changed while the rejected sentence was being generated.
@@ -925,6 +946,7 @@ class NativeToolDialogue:
                         for item in current
                     ]
                     messages = messages[:turn_start] + current
+                    self.pending_messages = list(current)
                     self.last_trace.append(
                         {
                             "stage": "repair_refresh",

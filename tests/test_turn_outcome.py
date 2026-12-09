@@ -70,7 +70,7 @@ class Engineer:
     async def prepare(self, turn):
         if self.behaviour == "slow":
             await asyncio.sleep(0.15)
-        if self.behaviour == "too_slow":
+        if self.behaviour in {"too_slow", "too_slow_with_reading"}:
             try:
                 await asyncio.sleep(5)
             except asyncio.CancelledError:
@@ -80,6 +80,12 @@ class Engineer:
             raise LocalIntelligenceError("model_reply_rejected")
         if self.behaviour == "telemetry_lost":
             self.state.invalidate()
+        return turn
+
+    def reading_in_hand(self, turn):
+        if self.behaviour != "too_slow_with_reading":
+            return None
+        self.used_fact_fallback = True
         return turn
 
     async def ground(self, turn):
@@ -334,6 +340,18 @@ def test_an_answer_past_the_limit_is_dropped_with_a_status_line(monkeypatch, cap
     assert speaker.heard == ["Can't get that one, ask again."]
     finished = next(r for r in caplog.records if getattr(r, "event", "") == "radio_turn_finished")
     assert finished.outcome == "reply_time_limit"
+
+
+def test_a_reading_in_hand_at_the_limit_is_spoken_plainly(monkeypatch, caplog):
+    speaker, cues = Speaker(), Cues(recorded={("stand_by", "en")})
+    with caplog.at_level(logging.INFO):
+        engineer = run_turn(monkeypatch, behaviour="too_slow_with_reading", speaker=speaker,
+                            cues=cues, config=quick_budget())
+    assert engineer.cancelled
+    assert cues.played == ["stand_by:en"] and speaker.heard == ["Fifth."]
+    outcome = next(r for r in caplog.records if getattr(r, "event", "") == "radio_turn_outcome")
+    assert outcome.final == "fallback"
+    assert any(getattr(r, "event", "") == "radio_reading_in_hand" for r in caplog.records)
 
 
 def test_stand_by_is_never_synthesized_live(monkeypatch):

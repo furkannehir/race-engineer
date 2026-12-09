@@ -135,3 +135,47 @@ def test_zero_history_does_not_fail_after_successful_delivery():
     app, _, _ = setup(ChatReply(None, (call(),)), ChatReply("P5."), history_turns=0)
     assert asyncio.run(app.respond(turn("Position?"))).text == "P5."
     assert not app._engine.history
+
+
+class Stalls(Model):
+    """Answers the scripted replies, then never answers the request at `stall_at`."""
+
+    def __init__(self, *replies, stall_at):
+        super().__init__(*replies)
+        self.stall_at = stall_at
+
+    async def request(self, messages, *, tool_choice):
+        if tool_choice == self.stall_at:
+            self.requests.append((messages, tool_choice))
+            await asyncio.Event().wait()
+        return await super().request(messages, tool_choice=tool_choice)
+
+
+@pytest.mark.parametrize(("stall_at", "spoken"), [("none", True), ("required", None)])
+def test_a_reading_in_hand_is_spoken_plainly_when_the_turn_runs_out_of_time(stall_at, spoken):
+    memory = BoundedTelemetryMemory()
+    memory.update(race_context(1, 100, position=5, opponent_positions=(1, 6)))
+    model = Stalls(ChatReply(None, (call(),)), stall_at=stall_at)
+    app = MinistralEngineer(ConversationConfig(), memory, model=model)
+    question = turn("Position?")
+
+    async def run():
+        thinking = asyncio.create_task(app.prepare(question))
+        while not model.requests or model.requests[-1][1] != stall_at:
+            await asyncio.sleep(0)
+        thinking.cancel()  # The reply budget ran out.
+        await asyncio.gather(thinking, return_exceptions=True)
+        prepared = app.reading_in_hand(question)
+        if spoken is None:
+            # The model hadn't read anything yet: there is nothing to say.
+            assert prepared is None and not app.used_fact_fallback
+            return
+        assert prepared is not None and app.used_fact_fallback
+        # Grounded at delivery like any answer, so the number is current.
+        memory.update(race_context(2, 101, position=4, opponent_positions=(1, 6)))
+        grounded = await app.ground(prepared)
+        assert grounded.text == "Position, P4."
+        app.delivered(prepared, grounded)
+        assert app._engine._delivered["position"].value == 4
+
+    asyncio.run(run())
