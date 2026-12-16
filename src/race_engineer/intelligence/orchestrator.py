@@ -112,8 +112,16 @@ class EngineerOrchestrator:
             _validate_generated(turn, brief, response)
         return PreparedEngineerResponse(turn, context, brief, response)
 
+    def reading_in_hand(self, turn: DriverTurn) -> PreparedEngineerResponse | None:
+        """For a turn cut off by its time limit: a plain reply from facts already read.
+
+        None when nothing was read yet. A reply returned here is grounded and delivered
+        like any other.
+        """
+        return None
+
     async def ground(self, prepared: PreparedEngineerResponse) -> GroundedResponse:
-        evidence_ids = tuple(reference.evidence_id for reference in prepared.response.references)
+        evidence_ids =tuple(reference.evidence_id for reference in prepared.response.references)
         if prepared.response.limitation_references:
             # Recheck unavailable queries/capabilities as well as spoken known facts.
             # A previously missing input may have arrived while Core was generating.

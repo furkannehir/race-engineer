@@ -524,9 +524,16 @@ async def live_dialogue(
                         source_sequence=frame.sequence,
                     )
                     trace.event("radio_question_started", history_entries=len(recent_dialogue))
-                    prepared = await _within_budget(
-                        intelligence.prepare(turn), stand_by_s, limit_s, say_stand_by
-                    )
+                    try:
+                        prepared = await _within_budget(
+                            intelligence.prepare(turn), stand_by_s, limit_s, say_stand_by
+                        )
+                    except ReplyTimeLimit:
+                        # Out of time while wording: say what the tools already read.
+                        prepared = intelligence.reading_in_hand(turn)
+                        if prepared is None:
+                            raise
+                        trace.event("radio_reading_in_hand")
                 if epoch != state.epoch or not state.available:
                     raise LiveTelemetryUnavailable()
                 print(f"ASR + reply processing: {time.perf_counter() - started:.2f}s")
@@ -709,10 +716,11 @@ async def live_dialogue(
                     flush=True,
                 )
             except ReplyTimeLimit:
+                status_line = "no_answer"
                 trace.finish("reply_time_limit")
-                print("The engineer took too long to answer. Please ask again.")
+                print("The engineer had no answer in time.")
                 if control:
-                    control.emit("notice", "The engineer took too long. Ask again.")
+                    control.emit("notice", "The engineer had no answer in time.")
             except LiveTelemetryUnavailable as error:
                 status_line = "lost_telemetry"
                 trace.finish("telemetry_unavailable", reason=error_code(error))

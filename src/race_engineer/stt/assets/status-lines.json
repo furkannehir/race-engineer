@@ -113,6 +113,24 @@
       "sha256": "7222ec3426a05c467923e0240a57612f1fb1fba3ae3f3b24b7e9332334ec4f59",
       "duration_s": 2.347,
       "take": 3
+    },
+    {
+      "line": "no_answer",
+      "language": "en",
+      "text": "No answer in time.",
+      "file": "status-no-answer-en.wav",
+      "sha256": "7af3a6ed9ab35896aa111203a24004d37f9bc2b5b1d756530aa9f2e13c711c66",
+      "duration_s": 1.055,
+      "take": 1
+    },
+    {
+      "line": "no_answer",
+      "language": "tr",
+      "text": "Zaman\u0131nda cevap veremedim.",
+      "file": "status-no-answer-tr.wav",
+      "sha256": "24ce2ab88185efa4ef119cfd7b6ed898b65ec84a5b2d0c793193d14bd88078a6",
+      "duration_s": 2.618,
+      "take": 1
     }
   ]
 }

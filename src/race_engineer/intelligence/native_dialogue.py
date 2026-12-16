@@ -27,7 +27,11 @@ from race_engineer.core.intelligence import (
 )
 from race_engineer.intelligence.capabilities import DeterministicRaceCapabilities
 from race_engineer.intelligence.grounding import GroundingError, StrictEvidenceGrounder
-from race_engineer.intelligence.local_model import LocalIntelligenceError, _unique_object
+from race_engineer.intelligence.local_model import (
+    LocalIntelligenceError,
+    _request_metrics,
+    _unique_object,
+)
 from race_engineer.intelligence.native_model import NativeToolCall, function_tool
 from race_engineer.intelligence.orchestrator import PreparedEngineerResponse
 from race_engineer.intelligence.portable_engineer import (
@@ -185,6 +189,7 @@ class LocalDialogueModel:
         self.config = config
         self.reasoning_budget = reasoning_budget
         self.last_metadata: Message = {}
+        self.last_metrics: dict[str, float | int | None] = {}
         self.tools = TOOLS if tools is None else tools
         self.completion_without_tools = completion_without_tools
         self.generation = dict(generation or {})
@@ -203,6 +208,7 @@ class LocalDialogueModel:
 
     def _request(self, messages: Messages, tool_choice: ToolChoice) -> ChatReply:
         self.last_metadata = {}
+        self.last_metrics = {}
         parameters: Message = {
             "model": self.config.model,
             "messages": messages,
@@ -241,6 +247,7 @@ class LocalDialogueModel:
             if len(raw) > 65_536:
                 raise LocalIntelligenceError("dialogue_response_too_large")
             payload = json.loads(raw, object_pairs_hook=_unique_object)
+            self.last_metrics = _request_metrics(payload)
             choice = payload["choices"][0]
             self.last_metadata = {
                 "finish_reason": choice.get("finish_reason"),
@@ -325,6 +332,8 @@ class LocalDialogueModel:
                 except (TimeoutError, asyncio.CancelledError):
                     self._abort()
                     raise
+                # The server's own time, next to the stage's wall-clock time.
+                radio_event("radio_model_timing", **self.last_metrics)
                 radio_text(
                     "radio_model_draft",
                     reply.content,
@@ -401,6 +410,24 @@ class NativeToolDialogue:
             return None
         self.last_fallback = True
         radio_event("radio_fact_fallback", evidence_ids=answer.evidence_ids)
+        return answer
+
+    def reading_in_hand(self, turn: DriverTurn) -> GroundedResponse | None:
+        """The plain facts an abandoned turn's tools had read; None if it read none.
+
+        For a turn cut off while the model was still wording its reply. The tools run
+        again here, so the facts are as current as any answer's.
+        """
+        if self.last_prepared is not None or not self.pending_calls:
+            return None
+        if self.memory.latest_context().frame.session_id != turn.session_id:
+            return None
+        _, fresh, unknowns = self._tools(self.pending_calls)
+        answer = self._try_fact_fallback(turn, fresh, unknowns)
+        if answer is None:
+            return None
+        self.pending_messages.append({"role": "assistant", "content": answer.text})
+        self.pending_evidence = fresh
         return answer
 
     def retry_selection(self, selected: Calls, error: BaseException) -> bool:
@@ -844,6 +871,8 @@ class NativeToolDialogue:
                 results, evidence, unknowns = self._tools(selected)
                 current.extend([reply.message(), *results])
                 messages.extend([reply.message(), *results])
+                # Held while the reply is worded, in case the turn runs out of time.
+                self.pending_calls, self.pending_messages = selected, list(current)
                 self.last_trace.append({"stage": "tools", "results": deepcopy(results)})
                 direct = self.direct_reply(selected)
                 messages[0] = {
@@ -913,6 +942,7 @@ class NativeToolDialogue:
                     selected = ()
                     current = current[:1]
                     messages = messages[:turn_start] + current
+                    self.pending_calls, self.pending_messages = (), []
                 elif selected:
                     # Repair against a fresh read, not a value/predicate that
                     # changed while the rejected sentence was being generated.
@@ -925,6 +955,7 @@ class NativeToolDialogue:
                         for item in current
                     ]
                     messages = messages[:turn_start] + current
+                    self.pending_messages = list(current)
                     self.last_trace.append(
                         {
                             "stage": "repair_refresh",

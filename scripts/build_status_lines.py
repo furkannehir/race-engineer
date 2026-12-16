@@ -10,6 +10,8 @@ Run with the source Chatterbox runtime; a CUDA GPU makes it take a minute or two
     data\\tts-chatterbox\\runtime\\Scripts\\python.exe scripts\\build_status_lines.py
 
 Re-render whenever a line's wording or the voice changes: a test fails until you do.
+`--only LINE` records just that line and keeps every other recording as it is, since GPU
+synthesis can vary and the kept takes are the ones a person listened to.
 """
 
 import argparse
@@ -91,7 +93,7 @@ def write_wav(path: Path, samples: Any) -> bytes:
     return path.read_bytes()
 
 
-async def render(takes: int) -> int:
+async def render(takes: int, only: set[str] | None = None) -> int:
     torch = importlib.import_module("torch")
     config = load_config(ROOT / "config/default.toml")
     tts, stt = config.tts, config.stt
@@ -112,10 +114,20 @@ async def render(takes: int) -> int:
         )
         for language in ("en", "tr")
     }
+    kept = {}
+    if only:
+        old = json.loads((ASSETS / STATUS_MANIFEST).read_text(encoding="utf-8"))
+        kept = {(entry["line"], entry["language"]): entry for entry in old["lines"]}
     records, failed = [], []
     try:
         for line, texts in STATUS_LINES.items():
             for language, text in texts.items():
+                if only and line not in only:
+                    if (line, language) not in kept:
+                        failed.append(f"{line}/{language} (no recording to keep)")
+                    else:
+                        records.append(kept[line, language])
+                    continue
                 bound = length_bound_s(text, language)
                 best: tuple[float, float, int, Any] | None = None
                 # Keep the take recognition hears closest to the words, then the shortest:
@@ -176,7 +188,11 @@ async def render(takes: int) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--takes", type=int, default=8, help="attempts per line")
-    return asyncio.run(render(parser.parse_args().takes))
+    parser.add_argument(
+        "--only", action="append", choices=sorted(STATUS_LINES), help="record just this line"
+    )
+    arguments = parser.parse_args()
+    return asyncio.run(render(arguments.takes, set(arguments.only or ())))
 
 
 if __name__ == "__main__":

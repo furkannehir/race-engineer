@@ -70,7 +70,7 @@ class Engineer:
     async def prepare(self, turn):
         if self.behaviour == "slow":
             await asyncio.sleep(0.15)
-        if self.behaviour == "too_slow":
+        if self.behaviour in {"too_slow", "too_slow_with_reading"}:
             try:
                 await asyncio.sleep(5)
             except asyncio.CancelledError:
@@ -80,6 +80,12 @@ class Engineer:
             raise LocalIntelligenceError("model_reply_rejected")
         if self.behaviour == "telemetry_lost":
             self.state.invalidate()
+        return turn
+
+    def reading_in_hand(self, turn):
+        if self.behaviour != "too_slow_with_reading":
+            return None
+        self.used_fact_fallback = True
         return turn
 
     async def ground(self, turn):
@@ -331,9 +337,24 @@ def test_an_answer_past_the_limit_is_dropped_with_a_status_line(monkeypatch, cap
                             config=quick_budget())
     assert engineer.cancelled  # The model request is abandoned, freeing llama-server.
     assert cues.played == ["stand_by:en"]
-    assert speaker.heard == ["Can't get that one, ask again."]
+    # The question was understood; only the answer was late, and asking again won't help.
+    assert speaker.heard == ["No answer in time."]
     finished = next(r for r in caplog.records if getattr(r, "event", "") == "radio_turn_finished")
     assert finished.outcome == "reply_time_limit"
+    outcome = next(r for r in caplog.records if getattr(r, "event", "") == "radio_turn_outcome")
+    assert outcome.status_line == "no_answer"
+
+
+def test_a_reading_in_hand_at_the_limit_is_spoken_plainly(monkeypatch, caplog):
+    speaker, cues = Speaker(), Cues(recorded={("stand_by", "en")})
+    with caplog.at_level(logging.INFO):
+        engineer = run_turn(monkeypatch, behaviour="too_slow_with_reading", speaker=speaker,
+                            cues=cues, config=quick_budget())
+    assert engineer.cancelled
+    assert cues.played == ["stand_by:en"] and speaker.heard == ["Fifth."]
+    outcome = next(r for r in caplog.records if getattr(r, "event", "") == "radio_turn_outcome")
+    assert outcome.final == "fallback"
+    assert any(getattr(r, "event", "") == "radio_reading_in_hand" for r in caplog.records)
 
 
 def test_stand_by_is_never_synthesized_live(monkeypatch):
@@ -355,7 +376,8 @@ def test_a_budget_must_stand_by_before_its_limit():
     with pytest.raises(ValueError, match="shorter than limit_s"):
         ReplyBudgetConfig(cpu_stand_by_s=30, cpu_limit_s=30)
     budget = ReplyBudgetConfig()
-    assert budget.for_mode("gpu") == (4.0, 10.0)
+    # A slow GPU answer is still worth waiting for: it re-reads telemetry before speaking.
+    assert budget.for_mode("gpu") == (4.0, 25.0)
     assert budget.for_mode("cpu") == budget.for_mode("external") == (6.0, 30.0)
 
 

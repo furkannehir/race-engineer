@@ -55,6 +55,15 @@ class MinistralEngineer(EngineerOrchestrator):
         radio_evidence("radio_context_ready", prepared.context)
         return prepared
 
+    def reading_in_hand(self, turn: DriverTurn) -> PreparedEngineerResponse | None:
+        if self._engine is None or self._engine.reading_in_hand(turn) is None:
+            return None
+        prepared = self._engine.last_prepared
+        assert prepared is not None
+        self._pending = prepared
+        radio_evidence("radio_context_ready", prepared.context)
+        return prepared
+
     async def ground(self, prepared: PreparedEngineerResponse) -> GroundedResponse:
         if prepared is not self._pending or self._engine is None:
             raise LocalIntelligenceError("dialogue_prepared_response_superseded")

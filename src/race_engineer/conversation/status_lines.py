@@ -10,13 +10,14 @@ from typing import Literal
 from race_engineer.core.conversation import RadioLanguage
 
 StatusLine = Literal[
-    "say_again", "cant_get", "lost_telemetry", "missed", "go_ahead_again", "stand_by"
+    "say_again", "cant_get", "lost_telemetry", "missed", "go_ahead_again", "stand_by",
+    "no_answer",
 ]
 
 STATUS_LINES: dict[StatusLine, dict[RadioLanguage, str]] = {
     # Nothing clear was heard.
     "say_again": {"en": "Say again?", "tr": "Tekrar söyler misin?"},
-    # The engineer couldn't produce a safe answer.
+    # The engineer understood but couldn't produce a safe answer.
     "cant_get": {"en": "Can't get that one, ask again.", "tr": "Anlamadım, tekrar sor."},
     # Telemetry was lost or the session changed during the turn.
     "lost_telemetry": {
@@ -29,6 +30,9 @@ STATUS_LINES: dict[StatusLine, dict[RadioLanguage, str]] = {
     "go_ahead_again": {"en": "Go ahead again.", "tr": "Şimdi tekrar sor."},
     # The answer is taking longer than usual (phase 2, step 5).
     "stand_by": {"en": "Stand by.", "tr": "Biraz bekle."},
+    # The answer ran past the time limit with nothing read. Not "ask again": a slow
+    # model would be just as slow the second time.
+    "no_answer": {"en": "No answer in time.", "tr": "Zamanında cevap veremedim."},
 }
 
 STATUS_MANIFEST = "status-lines.json"
