@@ -1,4 +1,4 @@
-"""Radio lap-time wording preserves the verified duration and refresh/recall scope."""
+"""Radio lap-time wording: the verified duration to tenths, and refresh/recall scope."""
 
 import asyncio
 
@@ -14,15 +14,16 @@ from scripts.lfm3_dialogue import ChatReply
 
 @pytest.mark.parametrize("seconds,expected", [
     (92.5, "one thirty two point five"),
-    (91.25, "one thirty one point two five"),
+    (91.25, "one thirty one point three"),
+    (123.804, "two oh three point eight"),
     (59.9, "fifty nine point nine"),
     (60, "one zero zero"),
-    (65.003, "one oh five point zero zero three"),
+    (65.003, "one oh five"),
     (92.500, "one thirty two point five"),
-    (59.9996, "one zero zero"),
+    (59.96, "one zero zero"),
     (119.9996, "two zero zero"),
 ])
-def test_radio_lap_time_preserves_fractional_digits_and_minute_carry(seconds, expected):
+def test_radio_lap_time_is_said_to_tenths_with_minute_carry(seconds, expected):
     assert format_lap_time(seconds) == expected
 
 
@@ -48,6 +49,20 @@ def test_model_wording_is_bound_to_the_known_time_and_formatted_by_application(s
     answer = asyncio.run(app.respond(ask(app, "Last lap?")))
     assert answer.text == "Last lap one thirty two point five."
     assert answer.evidence_ids
+
+
+@pytest.mark.parametrize("speech", [
+    "Last lap two oh three point eight.",
+    "Last lap two oh three point eight zero four.",
+    "Last lap 123.804 seconds.",
+])
+def test_a_lap_time_is_said_to_tenths_whatever_precision_the_model_wrote(speech):
+    # Live practice 2026-12-16: "two oh three point eight zero four last lap."
+    app, memory, _ = demo(ChatReply(None, (call("get_last_lap_time"),)), ChatReply(speech))
+    memory.update(race(player={"last_lap_time_s": 123.804},
+                       frame={"sequence": 43, "session_time_s": 121}))
+    answer = asyncio.run(app.respond(ask(app, "Last lap?")))
+    assert answer.text == "Last lap two oh three point eight."
 
 
 def test_raw_numeric_evidence_and_non_lap_seconds_remain_unchanged():

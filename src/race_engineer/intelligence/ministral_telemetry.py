@@ -29,7 +29,7 @@ from race_engineer.intelligence.local_model import LocalIntelligenceError
 from race_engineer.intelligence.native_dialogue import Evidence, Messages, ToolResults
 from race_engineer.intelligence.native_model import NativeToolCall, function_tool
 from race_engineer.intelligence.telemetry_memory import BoundedTelemetryMemory
-from race_engineer.language.lap_times import format_lap_time
+from race_engineer.language.lap_times import format_lap_time, round_for_radio
 
 LAP_TIME_METRICS = {"last_lap_time_s", "best_lap_time_s"}
 
@@ -225,6 +225,21 @@ class HistoryRead(ContractModel):
     opponent_position: int | None = Field(default=None, ge=1, strict=True)
 
 
+# Readings said to fewer decimals than measured: fuel to one decimal, as the driver
+# asked. Others keep up to three. Lap times are said to tenths by format_lap_time.
+_SPOKEN_PLACES = {"l": 1, "l/lap": 1}
+
+
+def spoken_number(item: EvidenceItem) -> int | float:
+    """The value as the radio says it. The model may write this or the exact value."""
+    value = item.value
+    assert isinstance(value, (int, float)) and not isinstance(value, bool)
+    places = _SPOKEN_PLACES.get(item.unit or "")
+    if places is None or isinstance(value, int):
+        return value
+    return float(round_for_radio(value, places))
+
+
 def placeholder(item: EvidenceItem) -> str:
     return item.evidence_id.rsplit(":", 1)[-1]
 
@@ -242,7 +257,10 @@ def display_claim(item: EvidenceItem, language: str = "en") -> str:
     if isinstance(value, (int, float)):
         if item.metric in LAP_TIME_METRICS and item.unit == "s":
             return format_lap_time(value, language)
-        number = str(value) if isinstance(value, int) else f"{value:.3f}".rstrip("0").rstrip(".")
+        spoken = spoken_number(item)
+        number = str(spoken) if isinstance(spoken, int) else (
+            f"{spoken:.3f}".rstrip("0").rstrip(".")
+        )
         if item.metric == "fuel_laps_remaining":
             return number + (
                 " turluk yakıt"
@@ -741,7 +759,7 @@ def bind_extended(speech: str, evidence: Evidence) -> str:
             for item in candidates
             if not isinstance(item.value, bool)
             and isinstance(item.value, (int, float))
-            and float(number.replace(",", ".")) == round(item.value, 3)
+            and float(number.replace(",", ".")) in {round(item.value, 3), spoken_number(item)}
         ]
         if len(matches) != 1:
             raise LocalIntelligenceError("dialogue_unverified_or_ambiguous_reading")
@@ -759,9 +777,11 @@ def bind_extended(speech: str, evidence: Evidence) -> str:
     for item in numeric:
         if item.metric in LAP_TIME_METRICS and item.unit == "s":
             assert isinstance(item.value, (int, float))
+            # The radio says tenths, but the model may copy the measured thousandths.
             for language in ("en", "tr"):
-                form = format_lap_time(item.value, language)
-                lap_forms.setdefault(form, []).append(item)
+                for form in {format_lap_time(item.value, language, places=places)
+                             for places in (1, 3)}:
+                    lap_forms.setdefault(form, []).append(item)
     for form in sorted(lap_forms, key=len, reverse=True):
         pattern = r"(?<![\w{])" + re.escape(form).replace(r"\ ", r"[-\s]+") + r"(?![\w}])"
         if re.search(pattern, speech, re.I):
@@ -771,7 +791,7 @@ def bind_extended(speech: str, evidence: Evidence) -> str:
     if len(evidence) == 1 and len(numeric) == 1:
         item = numeric[0]
         bare = speech.strip().rstrip(".!?").casefold()
-        forms = {str(item.value).casefold(), f"{item.value:g}"}
+        forms = {str(item.value).casefold(), f"{item.value:g}", f"{spoken_number(item):g}"}
         forms.update(filter(None, (number_words(item.value), number_words(item.value, "tr"))))
         if bare in forms:
             return token(item) + ("." if speech.rstrip().endswith(".") else "")
