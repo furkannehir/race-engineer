@@ -1,5 +1,5 @@
 {
-  "revision": "ministral-lap-progress-development-v1",
+  "revision": "ministral-lap-progress-development-v2",
   "fixture": "fixtures/synthetic/ministral-lap-progress",
   "sequences": [
     {
@@ -439,6 +439,28 @@
         {
           "question": "When would we catch him if this continues?",
           "tool": "get_catch_time_ahead"
+        }
+      ]
+    },
+    {
+      "id": "number-wording",
+      "language": "en",
+      "turns": [
+        {
+          "question": "What is the fuel level?",
+          "update": {
+            "fuel_l": 36.597
+          },
+          "tool": "read_current_telemetry",
+          "note": "Live practice 2026-12-16: spoken as '36.597 litres.'. Say fuel to one decimal: '36.6 litres'."
+        },
+        {
+          "question": "What is my last lap?",
+          "update": {
+            "last_lap_time_s": 123.804
+          },
+          "tool": "get_last_lap_time",
+          "note": "Live practice 2026-12-16: spoken as 'two oh three point eight zero four last lap.'. Say lap times to tenths: 'two oh three point eight'."
         }
       ]
     }
