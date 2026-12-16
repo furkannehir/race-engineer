@@ -500,6 +500,22 @@ def test_unsupported_new_numbers_and_references_are_not_delivered(speech):
     assert not app.history and not app._delivered_extended
 
 
+@pytest.mark.parametrize("speech", [
+    "{{player_fuel_l}} remaining.", "36.597 litres remaining.", "36.6 litres remaining.",
+])
+def test_fuel_is_said_to_one_decimal_whatever_precision_the_model_wrote(speech):
+    # Live practice 2026-12-16: "36.597 litres."
+    app, memory, _ = setup(
+        ChatReply(None, (call("read_current_telemetry", signals=["player.fuel_l"]),)),
+        ChatReply(speech),
+    )
+    memory.clear()
+    memory.update(context(fuel_l=36.597))
+    answer = asyncio.run(app.respond(ask(app, "Fuel level?")))
+    assert answer.text == "36.6 litres remaining."
+    assert answer.evidence_ids
+
+
 def test_invented_fuel_figure_is_replaced_by_the_plain_reading():
     wrong = "We have 999 litres."
     app, _, _ = setup(ChatReply(None, (call("get_fuel_range"),)),

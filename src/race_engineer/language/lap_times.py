@@ -1,6 +1,7 @@
 """Deterministic race-radio pronunciation of a lap duration stored in seconds."""
 
 import math
+from decimal import ROUND_HALF_UP, Decimal
 
 _EN_SMALL = (
     "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
@@ -33,17 +34,24 @@ def _integer_words(value: int, language: str) -> str:
     raise ValueError("invalid_integer")
 
 
-def format_lap_time(seconds: int | float, language: str = "en") -> str:
-    """Say 92.5 as 'one thirty two point five', preserving up to three decimals.
+def round_for_radio(value: int | float, places: int) -> str:
+    """`value` to `places` decimals, halves rounded up as people do: 91.25 is 91.3."""
+    return str(Decimal(repr(value)).quantize(Decimal(1).scaleb(-places), ROUND_HALF_UP))
 
-    Round before splitting minutes/seconds so a millisecond carry cannot produce
-    a spoken sixty-second remainder. This is presentation, never race arithmetic.
+
+def format_lap_time(seconds: int | float, language: str = "en", *, places: int = 1) -> str:
+    """Say 123.804 as 'two oh three point eight': to tenths, the usual radio form.
+
+    Round before splitting minutes/seconds so a tenth's carry cannot produce a
+    spoken sixty-second remainder. This is presentation, never race arithmetic.
     """
     if isinstance(seconds, bool) or not math.isfinite(seconds) or seconds <= 0:
         raise ValueError("lap time must be positive and finite")
     if language not in {"en", "tr"}:
         raise ValueError("unsupported lap-time language")
-    whole, fraction = f"{seconds:.3f}".split(".")
+    if not 1 <= places <= 3:
+        raise ValueError("lap times are said to between one and three decimals")
+    whole, fraction = round_for_radio(seconds, places).split(".")
     minutes, remainder = divmod(int(whole), 60)
     fraction = fraction.rstrip("0")
     small = _TR_SMALL if language == "tr" else _EN_SMALL

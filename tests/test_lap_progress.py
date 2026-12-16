@@ -162,7 +162,7 @@ def test_fuel_estimate_needs_active_race_distance_completed_count_and_positive_b
 @pytest.mark.parametrize("tool,speech,expected", [
     ("get_last_lap_time", "Last lap {{last_lap_time_s}}.", "Last lap one thirty two point five."),
     ("get_best_lap_time", "Session best {{best_lap_time_s}}.",
-     "Session best one thirty one point two five."),
+     "Session best one thirty one point three."),
     ("compare_last_lap_to_best", "Last lap {{comparison}} by {{difference_s}}.",
      "Last lap slower than best by 1.25 seconds."),
     ("get_race_progress", "{{race_laps_remaining}} remaining in the race.",
