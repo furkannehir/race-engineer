@@ -337,9 +337,12 @@ def test_an_answer_past_the_limit_is_dropped_with_a_status_line(monkeypatch, cap
                             config=quick_budget())
     assert engineer.cancelled  # The model request is abandoned, freeing llama-server.
     assert cues.played == ["stand_by:en"]
-    assert speaker.heard == ["Can't get that one, ask again."]
+    # The question was understood; only the answer was late, and asking again won't help.
+    assert speaker.heard == ["No answer in time."]
     finished = next(r for r in caplog.records if getattr(r, "event", "") == "radio_turn_finished")
     assert finished.outcome == "reply_time_limit"
+    outcome = next(r for r in caplog.records if getattr(r, "event", "") == "radio_turn_outcome")
+    assert outcome.status_line == "no_answer"
 
 
 def test_a_reading_in_hand_at_the_limit_is_spoken_plainly(monkeypatch, caplog):

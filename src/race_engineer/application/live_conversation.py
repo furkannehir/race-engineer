@@ -716,10 +716,11 @@ async def live_dialogue(
                     flush=True,
                 )
             except ReplyTimeLimit:
+                status_line = "no_answer"
                 trace.finish("reply_time_limit")
-                print("The engineer took too long to answer. Please ask again.")
+                print("The engineer had no answer in time.")
                 if control:
-                    control.emit("notice", "The engineer took too long. Ask again.")
+                    control.emit("notice", "The engineer had no answer in time.")
             except LiveTelemetryUnavailable as error:
                 status_line = "lost_telemetry"
                 trace.finish("telemetry_unavailable", reason=error_code(error))
