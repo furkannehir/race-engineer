@@ -14,6 +14,7 @@ from race_engineer.components import Artifact, artifact_installed, install, load
 from race_engineer.config import load_config
 from race_engineer.installation import Installation
 from race_engineer.version import __version__
+from scripts.build_speech_runtime import DOWNLOADS
 
 ROOT = Path(__file__).parents[1]
 
@@ -405,14 +406,25 @@ def test_installer_skips_gpu_components_without_an_nvidia_driver(tmp_path, monke
 def test_manifest_ships_the_cuda_12_4_runtime_for_nvidia_machines_only() -> None:
     _, artifacts = load_manifest()
     gpu = [a for a in artifacts if a.optional == "nvidia"]
-    assert [a.artifact_id for a in gpu] == ["llama-cpp-cuda-12.4-b12088", "cudart-cuda-12.4-b12088"]
-    runtime, cudart = gpu
+    assert [a.artifact_id for a in gpu] == [
+        "llama-cpp-cuda-12.4-b12088", "cudart-cuda-12.4-b12088",
+        "speech-runtime-cuda-1",
+    ]
+    runtime, cudart, speech = gpu
     assert runtime.destination == cudart.destination == Path("conversation/llama-b12088-cuda-12.4")
     assert runtime.required == Path("llama-server.exe")
     assert cudart.required == Path("cudart64_12.dll")
     assert cudart.overlay_of == runtime.artifact_id and runtime.overlay_of is None
-    assert all("/releases/download/b12088/" in a.url and "cuda-12.4-x64" in a.url for a in gpu)
+    assert all(
+        "/releases/download/b12088/" in a.url and "cuda-12.4-x64" in a.url
+        for a in (runtime, cudart)
+    )
     assert cudart.license == "NVIDIA CUDA Toolkit EULA"
+    assert speech.destination == Path("workers/PitwardTTSWorker-cuda")
+    assert [part.url for part in speech.parts] == [
+        f"{DOWNLOADS}/PitwardTTSWorker-cuda.zip.001", f"{DOWNLOADS}/PitwardTTSWorker-cuda.zip.002"
+    ]
+    assert "GPL-3.0" in speech.license and "NVIDIA cuDNN" in speech.license
 
 
 def test_release_is_blocked_until_every_distribution_review_is_recorded(tmp_path, capsys):
@@ -481,14 +493,10 @@ def _speech_runtime() -> Artifact:
     )
 
 
-def test_installed_build_speaks_with_the_cuda_worker_once_it_is_installed(tmp_path, monkeypatch):
+def test_installed_build_speaks_with_the_cuda_worker_once_it_is_installed(tmp_path):
     layout = _frozen(tmp_path)
     packaged = tmp_path / "app/workers/PitwardTTSWorker/PitwardTTSWorker.exe"
-    worker = _speech_runtime()
-    component_set, artifacts = load_manifest()
-    monkeypatch.setattr(
-        components, "load_manifest", lambda: (component_set, (*artifacts, worker))
-    )
+    worker = next(a for a in load_manifest()[1] if a.destination.parts[0] == "workers")
     config = load_config(ROOT / "config/default.toml", environ={})
     on_cpu = layout.apply_to(config).tts
     assert (on_cpu.worker_path, on_cpu.device) == (packaged, "cpu")

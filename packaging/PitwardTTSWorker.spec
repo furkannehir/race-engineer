@@ -20,11 +20,13 @@ analysis = Analysis(
     datas=speech_data + perth_data,
     hiddenimports=speech_hidden + perth_hidden + [
         "torch", "torchaudio", "sounddevice", "librosa", "scipy.signal", "safetensors.torch",
-        "transformers", "chatterbox.mtl_tts", "s3tokenizer", "pykakasi", "spacy_pkuseg",
+        "transformers", "chatterbox.mtl_tts", "s3tokenizer", "spacy_pkuseg",
     ],
     hookspath=[],
     runtime_hooks=[],
-    excludes=["PySide6", "qtawesome", "pygame"],
+    # pykakasi is GPL-3.0 and only converts Japanese text, which Pitward never speaks. It
+    # can't ship in one program with NVIDIA's libraries; Chatterbox skips it when missing.
+    excludes=["PySide6", "qtawesome", "pygame", "pykakasi"],
     # Transformers 5 inspects source filenames while importing model classes.
     # PYZ code uses shortened filenames even when .py data is also included.
     module_collection_mode={"transformers": "py"},

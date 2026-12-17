@@ -1192,7 +1192,7 @@ class RadioDesk(QWidget):
             )
         if any(a.optional == "nvidia" for a in pending):
             terms.append(
-                "The GPU runtime includes NVIDIA CUDA libraries under NVIDIA's CUDA Toolkit "
+                "The GPU components include NVIDIA CUDA and cuDNN libraries under NVIDIA's "
                 "license terms."
             )
         return (

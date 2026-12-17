@@ -38,6 +38,22 @@ def test_spec_trims_exactly_the_libraries_the_build_checks():
     assert set(re.findall(r'"([^"]+)"', listed)) == {name.lower() for name in build.TRIMMED}
 
 
+def test_spec_leaves_out_the_gpl_japanese_package():
+    spec = (ROOT / "packaging/PitwardTTSWorker.spec").read_text(encoding="utf-8")
+    hidden = spec.split("hiddenimports=", 1)[1].split("],", 1)[0]
+    excluded = spec.split("excludes=[", 1)[1].split("]", 1)[0]
+    assert '"pykakasi"' not in hidden
+    assert '"pykakasi"' in excluded
+
+
+def test_bundle_carries_the_gpl_and_the_nvidia_permission(tmp_path):
+    bundle = _bundle(tmp_path)
+    build.add_pitward_license(bundle)
+    assert (bundle / "LICENSE").read_bytes() == (ROOT / "LICENSE").read_bytes()
+    notices = (bundle / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+    assert "Additional permission under GNU GPL version 3 section 7" in notices
+
+
 @pytest.mark.parametrize(("size", "expected"), [(10, [4, 4, 2]), (8, [4, 4])])
 def test_split_parts_concatenate_to_the_archive(tmp_path, size, expected):
     body = bytes(range(size))

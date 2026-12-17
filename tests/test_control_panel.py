@@ -410,9 +410,9 @@ def test_nvidia_machine_is_offered_gpu_parts_without_blocking_start(app, tmp_pat
     assert panel.start_button.isEnabled()
     assert panel.setup_components.isVisible()
     assert panel.setup_components.text() == "Download GPU acceleration"
-    assert "NVIDIA GPU found" in panel.notice.text() and "0.7 GB" in panel.notice.text()
+    assert "NVIDIA GPU found" in panel.notice.text() and "3.6 GB" in panel.notice.text()
     message = panel._setup_message()
-    assert "about 0.7 GB" in message and "NVIDIA's CUDA Toolkit license" in message
+    assert "about 3.6 GB" in message and "NVIDIA CUDA and cuDNN" in message
     assert "Apache 2.0" not in message
     panel.close()
 
@@ -440,8 +440,8 @@ def test_first_setup_on_nvidia_lists_every_term_and_the_full_download(app, tmp_p
         installation=installation,
     )
     message = panel._setup_message()
-    assert "about 7.6 GB" in message
-    assert "Apache 2.0" in message and "NVIDIA's CUDA Toolkit license" in message
+    assert "about 10.6 GB" in message
+    assert "Apache 2.0" in message and "NVIDIA CUDA and cuDNN" in message
     assert panel.setup_components.text() == "Set up local AI components"
     assert not panel.start_button.isEnabled()
     panel.close()

@@ -41,6 +41,12 @@ def check_bundle(bundle: Path) -> None:
         raise SystemExit(f"untrimmed CUDA libraries: {', '.join(kept)}")
 
 
+def add_pitward_license(bundle: Path) -> None:
+    """The worker downloads on its own, so it carries the GPL and the NVIDIA permission."""
+    shutil.copy2(ROOT / "LICENSE", bundle)
+    shutil.copy2(ROOT / "distribution/THIRD_PARTY_NOTICES.md", bundle)
+
+
 def pack(bundle: Path, archive: Path) -> None:
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as output:
         for path in sorted(p for p in bundle.rglob("*") if p.is_file()):
@@ -70,14 +76,14 @@ def split(archive: Path, part_size: int = PART_SIZE) -> tuple[list[tuple[str, in
 
 def manifest_entry(parts: list[tuple[str, int]], sha256: str) -> dict[str, object]:
     return {
-        "id": f"chatterbox-worker-{TAG}",
+        "id": TAG,
         "kind": "zip",
         "parts": [{"url": f"{DOWNLOADS}/{name}", "size": size} for name, size in parts],
         "sha256": sha256,
         "size": sum(size for _, size in parts),
         "destination": "workers/PitwardTTSWorker-cuda",
         "required": "PitwardTTSWorker.exe",
-        "license": "MIT, PyTorch BSD-3-Clause, NVIDIA CUDA Toolkit EULA",
+        "license": "GPL-3.0, MIT, PyTorch BSD-3-Clause, NVIDIA CUDA Toolkit EULA, NVIDIA cuDNN",
         "optional": "nvidia",
     }
 
@@ -114,6 +120,7 @@ def main() -> int:
         check=True,
         cwd=ROOT,
     )
+    add_pitward_license(bundle)
     asyncio.run(
         smoke(
             ROOT,

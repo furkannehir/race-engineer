@@ -3,6 +3,20 @@
 Pitward is distributed under GPL-3.0. A packaged build also contains or downloads
 third-party components governed by their own terms.
 
+## Additional permission for NVIDIA libraries
+
+Additional permission under GNU GPL version 3 section 7:
+
+If you modify Pitward, or any covered work, by linking or combining it with the NVIDIA
+CUDA Toolkit or NVIDIA cuDNN libraries (or modified versions of those libraries),
+containing parts covered by the terms of the NVIDIA CUDA Toolkit End User License
+Agreement or the license agreement for the NVIDIA cuDNN SDK, the licensors of Pitward
+grant you additional permission to convey the resulting work.
+
+The permission covers Pitward's own code only, not third-party GPL code.
+
+## Components
+
 - Qt for Python / PySide6: LGPL-3.0/GPL/commercial licensing options. The distribution
   uses the open-source terms and keeps the Qt libraries dynamically linked in the
   application directory. Pitward itself is GPL-3.0; `LICENSE` contains the GPL text.
@@ -10,7 +24,12 @@ third-party components governed by their own terms.
   and https://download.qt.io/official_releases/qt/. Match the bundled runtime version
   recorded in `licenses/runtime-main/manifest.json`.
 - PyInstaller bootloader: GPL-2.0-or-later with the PyInstaller bootloader exception.
-- llama.cpp CPU runtime: MIT.
+- llama.cpp CPU and CUDA runtimes: MIT.
+- NVIDIA CUDA runtime libraries: NVIDIA CUDA Toolkit End User License Agreement,
+  https://docs.nvidia.com/cuda/eula/index.html. The GPU speech worker also contains
+  NVIDIA cuDNN, under its own license:
+  https://developer.download.nvidia.com/compute/cudnn/redist/cudnn/LICENSE.txt.
+  Only machines with an NVIDIA driver are offered them. They aren't covered by the GPL.
 - Ministral 3 3B Instruct 2512 Q4_K_M: Apache-2.0, as declared by the pinned
   official GGUF model card. See `licenses/Ministral-Apache-2.0.txt` and
   `REVIEW-MINISTRAL.md` for the artifact and upstream attribution.
