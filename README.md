@@ -65,5 +65,7 @@ Contribution rules for people and agents are in [AGENTS.md](AGENTS.md).
 
 ## License
 
-See [LICENSE](LICENSE). Third-party model and runtime terms are in
-[distribution/](distribution/).
+GPL-3.0, see [LICENSE](LICENSE), with an
+[additional permission](distribution/THIRD_PARTY_NOTICES.md#additional-permission-for-nvidia-libraries)
+to combine Pitward with NVIDIA's CUDA and cuDNN libraries. Third-party model and runtime
+terms are in [distribution/](distribution/).
