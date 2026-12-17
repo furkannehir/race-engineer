@@ -1,49 +1,46 @@
-# Pitward 0.2.1
+# Pitward 0.3.0
 
-Ministral 3 3B Instruct 2512 Q4_K_M is now the default conversation model in the
-live desktop application and Windows component setup. The source chat preview
-and desktop radio share the same checked native-tool implementation.
+Pitward now runs on your NVIDIA graphics card, and every push-to-talk press gets an
+answer you can hear.
 
-## Conversation and delivery
+## Faster with an NVIDIA GPU
 
-- Read position, gaps, classification, fuel/range/to-finish, lap number, last/best
-  lap times, race progress, qualitative closing movement and bounded history.
-- Refresh selected telemetry when the radio grants a reply its delivery slot.
-  Only successfully delivered readings enter dialogue history and radio recall.
-- Preserve Chatterbox's shared output queue, priorities, interruption, output
-  device selection and separate PTT WAV cues.
-- Source GPU smoke replies took about 0.19-0.51 seconds before speech generation.
-  This is a small synthetic smoke run, not a general accuracy/performance guarantee.
+- The conversation model and the voice can both run on the GPU. Pitward finds an NVIDIA
+  driver and offers **Download GPU acceleration**, about 3.6 GB on top of the usual setup.
+- iRacing comes first. Pitward checks free GPU memory at the start of each session and
+  stays on CPU if there isn't enough room for the simulator.
+- If the GPU fails during a session, the engineer tells you and carries on with CPU.
+- The panel shows whether replies run on GPU or CPU.
 
-## Upgrade from 0.1.0, 0.1.1 or 0.2.0
+Machines without an NVIDIA GPU work as before, on CPU.
 
-1. Install the update over the existing installation. Profiles, preferences,
-   push-to-talk bindings and audio settings remain intact.
-2. Select **Set up local AI components** when the new model is missing. Setup
-   verifies and reuses existing speech assets, downloads the 2.15 GB Ministral
-   weights, then restarts Pitward. Fresh setup totals about 7.0 GB.
-3. Start the engineer. After its owned server successfully loads Ministral,
-   Pitward verifies both models, records the migration and removes the known
-   obsolete 1.10 GB LFM file from its managed component folder.
+## Every press is heard
 
-Failed setup or model startup retains LFM. Locked files are retained and cleanup
-retries on a later start. Source/experimental/custom model files are preserved.
-Cleanup does not remove speech assets, profiles, settings, logs or recordings.
+- The engineer always ends a press with something you can hear. When there's no answer, a
+  short recorded line says why, such as "Say again?" or "Lost telemetry, ask again."
+- A slow answer starts with "Stand by." If it still runs out of time, you hear the plain
+  reading Pitward already has, or "No answer in time."
+- If the model words a reply badly twice, you hear the plain reading instead.
 
-Ministral weights use Apache-2.0 terms. The unchanged CPU llama.cpp runtime uses
-MIT terms; Qwen3-ASR and Chatterbox retain their existing pinned assets/licenses.
+## Easier numbers
+
+- Fuel is said to one decimal ("36.6 litres") and lap times to tenths ("two oh three
+  point eight").
+
+## Upgrade
+
+Install over your current version. Settings, profiles, history and downloaded models are
+kept. On an NVIDIA machine, select **Download GPU acceleration** afterwards.
+
+Upgrading from 0.1.x or 0.2.0 also needs **Set up local AI components**, which downloads
+the 2.15 GB Ministral model. After it loads, Pitward removes the old 1.10 GB LFM model.
 
 ## Known limitations
 
-- Windows packages still use CPU conversation/speech runtimes. The source CUDA
-  timings do not represent installed CPU performance; cold CPU questions can
-  take about 19 seconds before speech. Packaged GPU support remains future work.
-- English is the primary tested conversation language. Turkish position/lap-time
-  smoke replies work, but Turkish radio checks may be misclassified as unavailable.
-- Ambiguous requests, unsupported race assessments and recall topic selection
-  still need quality work. Pit strategy, opponent lap pace and car controls
-  remain unavailable.
-- A single source Chatterbox startup OSError was observed in live testing; retry
-  succeeded and all five subsequent replies played. Its exact cause is unknown.
+- On CPU, speech can be too slow for racing.
+- English is the main tested language. Turkish understanding is unfinished.
+- The voice can occasionally add stray sounds after a sentence.
+- Pit strategy, opponent lap pace and car controls aren't available.
+- Builds are unsigned, so Windows may show a SmartScreen prompt.
 
-The published v0.2.0 tag and assets remain unchanged.
+Full list: [known issues](https://github.com/furkannehir/race-engineer/blob/main/docs/known-issues.md).
