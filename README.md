@@ -16,8 +16,9 @@ the [GitHub releases](https://github.com/furkannehir/race-engineer/releases). Th
 app doesn't need Python. First setup downloads about 7.0 GB of local AI components under
 their own third-party terms.
 
-An NVIDIA GPU is recommended. Installed builds currently run the dialogue model and the
-voice on CPU, so replies are slower (see [known issues](docs/known-issues.md)).
+An NVIDIA GPU is recommended. On NVIDIA machines, setup adds about 3.6 GB that runs the
+dialogue model and the voice on the GPU. Without one, both run on CPU and replies are slower
+(see [known issues](docs/known-issues.md)).
 
 ## Development
 

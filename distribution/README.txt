@@ -3,7 +3,8 @@ Pitward for Windows
 
 1. Launch Pitward.exe and select Set up local AI components. Review and accept the
    third-party terms when prompted. Setup downloads about 7.0 GB of pinned local AI
-   models and the CPU conversation runtime, then verifies every download.
+   models and the CPU conversation runtime, plus about 3.6 GB of GPU acceleration on
+   PCs with an NVIDIA driver, then verifies every download.
 2. Pitward restarts automatically after setup succeeds. If setup fails or is
    cancelled, retry setup to resume the downloads.
 3. Select your radio devices and push-to-talk control, then start the engineer.
@@ -14,7 +15,7 @@ managed LFM weights are removed, freeing about 1.10 GB. Failed startup retains
 LFM. Locked-file cleanup retries later; custom/source models are preserved.
 
 All speech uses Chatterbox Multilingual's built-in voice; no reference recording
-or installed system voice is needed. CPU speech may not meet racing deadlines.
+or installed system voice is needed. Without an NVIDIA GPU, speech may be too slow for racing.
 PTT beep/static WAV cues remain separate and unchanged.
 
 Advanced/manual setup:

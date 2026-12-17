@@ -22,8 +22,9 @@ Settings, logs and the SQLite database live under `%LOCALAPPDATA%\Pitward` (or
 **Component set 5** contains llama.cpp b12088 (CPU build), Ministral 3 3B Instruct 2512
 Q4_K_M, Qwen3-ASR 0.6B and the five Chatterbox Multilingual V2 assets. A fresh setup
 downloads about 7.0 GB. Where an NVIDIA driver is installed (`nvcuda.dll`), it adds the
-CUDA 12.4 llama.cpp build and NVIDIA's CUDA runtime DLLs, about 0.68 GB. The panel offers
-them as **Download GPU acceleration**; they never block a session.
+CUDA 12.4 llama.cpp build, NVIDIA's CUDA runtime DLLs and the GPU speech worker, about
+3.6 GB in total. The panel offers them as **Download GPU acceleration**; they never block
+a session.
 
 **GPU and CPU.** Once the CUDA runtime is installed, the dialogue model runs on the GPU
 and falls back to CPU when it can't, with a panel notice that gives the reason:
@@ -33,8 +34,10 @@ and falls back to CPU when it can't, with a panel notice that gives the reason:
 - If the GPU server dies mid-session, it restarts on CPU and the engineer says so.
 
 The packaged speech worker is CPU-only. The GPU speech worker is built by
-`scripts/build_speech_runtime.py` and downloads in two parts, but isn't published yet
-(DIST-002). Once installed, it follows the same memory check and restart rules.
+`scripts/build_speech_runtime.py`, which also writes its manifest entry, and downloads in
+two parts from the `speech-runtime-cuda-1` release. That release must stay a pre-release:
+the updater and the website read GitHub's latest release. Once installed, the worker
+follows the same memory check and restart rules.
 
 **Model migrations.** The manifest's `model_migrations` list names retired artifacts for
 every supported upgrade path. After the new model loads and verifies, Pitward deletes the
@@ -43,7 +46,7 @@ Failed loads, custom paths, unknown files and locked files are left alone, and c
 retries on a later start. There is no wildcard deletion.
 
 Licenses: [REVIEW-MINISTRAL.md](../distribution/REVIEW-MINISTRAL.md) covers the dialogue
-model; [REVIEW-0.1.0.md](../distribution/REVIEW-0.1.0.md) covers the speech and radio
+model and NVIDIA's files; [REVIEW-0.1.0.md](../distribution/REVIEW-0.1.0.md) covers the speech and radio
 assets. Full license texts and runtime notices ship in each package.
 
 ## Local build

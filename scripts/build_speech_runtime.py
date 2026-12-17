@@ -76,7 +76,7 @@ def split(archive: Path, part_size: int = PART_SIZE) -> tuple[list[tuple[str, in
 
 def manifest_entry(parts: list[tuple[str, int]], sha256: str) -> dict[str, object]:
     return {
-        "id": f"chatterbox-worker-{TAG}",
+        "id": TAG,
         "kind": "zip",
         "parts": [{"url": f"{DOWNLOADS}/{name}", "size": size} for name, size in parts],
         "sha256": sha256,
