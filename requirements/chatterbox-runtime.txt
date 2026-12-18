@@ -2,6 +2,8 @@
 # Explicit dependencies prevent upstream's torch==2.6.0 pin downgrading CUDA 12.8.
 numpy==1.26.4
 librosa==0.11.0
+# 1.2.0 loads msvcp140 from a soxr.libs folder that PyInstaller doesn't bundle.
+soxr==1.1.0
 s3tokenizer==0.3.0
 transformers==5.2.0
 diffusers==0.29.0
