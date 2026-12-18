@@ -46,6 +46,16 @@ def test_spec_leaves_out_the_gpl_japanese_package():
     assert '"pykakasi"' in excluded
 
 
+def test_spec_bundles_each_repaired_wheels_own_dll_folder():
+    # onnx and soxr load msvcp140-<hash>.dll from their own .libs folder; PyInstaller alone
+    # copies that name once, into pandas.libs, and the frozen worker can't import onnx.
+    spec = (ROOT / "packaging/PitwardTTSWorker.spec").read_text(encoding="utf-8")
+    assert 'SITE_PACKAGES.glob("*.libs/*.dll")' in spec
+    assert "(str(dll), dll.parent.name)" in spec
+    binaries = spec.split("binaries=", 1)[1].split("\n", 1)[0]
+    assert "wheel_libs" in binaries
+
+
 def test_bundle_carries_the_gpl_and_the_nvidia_permission(tmp_path):
     bundle = _bundle(tmp_path)
     build.add_pitward_license(bundle)

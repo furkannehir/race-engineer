@@ -1,11 +1,18 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+import sysconfig
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_all, collect_data_files, copy_metadata
 
 ROOT = Path.cwd().resolve()
 SRC = ROOT / "src"
+
+# Wheels repaired by delvewheel (onnx, soxr, pandas, ...) load renamed DLLs such as
+# msvcp140-<hash>.dll from their own <package>.libs folder. PyInstaller copies a DLL name
+# only once, into whichever folder it finds first, so put each folder back in full.
+SITE_PACKAGES = Path(sysconfig.get_paths()["purelib"])
+wheel_libs = [(str(dll), dll.parent.name) for dll in SITE_PACKAGES.glob("*.libs/*.dll")]
 
 speech_data, speech_binaries, speech_hidden = collect_all("chatterbox")
 speech_data += collect_data_files("transformers") + copy_metadata("chatterbox-tts")
@@ -16,7 +23,7 @@ perth_data, perth_binaries, perth_hidden = collect_all("perth")
 analysis = Analysis(
     [str(ROOT / "packaging/tts_worker_entry.py")],
     pathex=[str(SRC)],
-    binaries=speech_binaries + perth_binaries,
+    binaries=speech_binaries + perth_binaries + wheel_libs,
     datas=speech_data + perth_data,
     hiddenimports=speech_hidden + perth_hidden + [
         "torch", "torchaudio", "sounddevice", "librosa", "scipy.signal", "safetensors.torch",
