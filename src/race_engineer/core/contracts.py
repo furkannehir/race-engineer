@@ -105,6 +105,17 @@ class Incidents(ContractModel):
     limit: Annotated[int, Field(gt=0)] | Literal["unlimited"] | None = None
 
 
+class NextStopService(ContractModel):
+    """What the driver has ticked for the next stop. Pitward only reads it."""
+
+    fuel_l: NonNegativeFloat = 0
+    # Front left, front right, rear left, rear right.
+    tyres: tuple[bool, bool, bool, bool] = (False, False, False, False)
+    tyre_compound: str | None = None
+    fast_repair: bool = False
+    tearoff: bool = False
+
+
 class OpponentState(ContractModel):
     driver_id: str = Field(min_length=1)
     position: int | None = Field(default=None, ge=1)
@@ -129,6 +140,7 @@ class TelemetryFrame(ContractModel):
     car: CarCondition = CarCondition()
     track: TrackConditions = TrackConditions()
     incidents: Incidents = Incidents()
+    next_stop: NextStopService | None = None
     opponents: tuple[OpponentState, ...] = ()
     flags: tuple[RaceFlag, ...] = ()
     capabilities: tuple[str, ...] = ()

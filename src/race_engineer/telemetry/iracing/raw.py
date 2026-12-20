@@ -53,6 +53,9 @@ class IracingRawSample(ContractModel):
     driver_incidents: int | None = None
     team_incidents: int | None = None
     incident_limit: int | Literal["unlimited"] | None = None
+    pit_service_flags: int | None = Field(default=None, ge=0)
+    pit_service_fuel_l: float | None = Field(default=None, allow_inf_nan=False)
+    pit_service_tyre_compound: int | None = None
     car_ahead_distance_m: float | None = Field(default=None, allow_inf_nan=False)
     car_behind_distance_m: float | None = Field(default=None, allow_inf_nan=False)
     car_idx_positions: tuple[int, ...] = ()

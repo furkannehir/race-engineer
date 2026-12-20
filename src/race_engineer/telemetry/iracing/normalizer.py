@@ -7,6 +7,7 @@ from typing import Literal
 from race_engineer.core.contracts import (
     CarCondition,
     Incidents,
+    NextStopService,
     OpponentState,
     PlayerState,
     TelemetryFrame,
@@ -44,6 +45,11 @@ SESSION_PARADE_LAPS = 3
 SESSION_RACING = 4
 SESSION_CHECKERED = 5
 SESSION_COOL_DOWN = 6
+
+# PitSvFlags bits: one per tyre from the front left, then the other services.
+SERVICE_FUEL = 0x10
+SERVICE_TEAROFF = 0x20
+SERVICE_FAST_REPAIR = 0x40
 
 # TrackWetness, starting at 1. Zero is the simulator's own "unknown".
 WETNESS = (
@@ -278,6 +284,28 @@ def _track_conditions(sample: IracingRawSample) -> TrackConditions:
     )
 
 
+def _next_stop(sample: IracingRawSample) -> NextStopService | None:
+    flags = sample.pit_service_flags
+    # The simulator clears the selections during a stop, so none there proves nothing.
+    if flags is None or (sample.on_pit_road and not flags):
+        return None
+    fuel = _valid_non_negative(sample.pit_service_fuel_l)
+    if flags & SERVICE_FUEL and fuel is None:
+        return None
+    tyres = (bool(flags & 1), bool(flags & 2), bool(flags & 4), bool(flags & 8))
+    names = sample.tyre_compound_names
+    return NextStopService(
+        fuel_l=fuel if flags & SERVICE_FUEL and fuel is not None else 0,
+        tyres=tyres,
+        # Naming the compound only matters when the car has a choice.
+        tyre_compound=_tyre_compound(sample.pit_service_tyre_compound, names)
+        if any(tyres) and len(names) > 1
+        else None,
+        fast_repair=bool(flags & SERVICE_FAST_REPAIR),
+        tearoff=bool(flags & SERVICE_TEAROFF),
+    )
+
+
 def normalize_sample(sample: IracingRawSample) -> TelemetryFrame | None:
     """Return `None` until the source exposes the minimum identity and timing fields."""
 
@@ -342,6 +370,7 @@ def normalize_sample(sample: IracingRawSample) -> TelemetryFrame | None:
         ),
         car=_car_condition(sample),
         track=_track_conditions(sample),
+        next_stop=_next_stop(sample),
         incidents=Incidents(
             driver=_valid_count(sample.driver_incidents),
             team=_valid_count(sample.team_incidents),

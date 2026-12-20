@@ -256,6 +256,56 @@ def _incidents(frame: TelemetryFrame, arguments: dict[str, Any]) -> Readings:
     return found, [] if state.limit is not None else ["incident_limit"]
 
 
+def _next_stop(frame: TelemetryFrame, arguments: dict[str, Any]) -> Readings:
+    if arguments:
+        raise ValueError("get_next_stop_service takes no arguments")
+    stop = frame.next_stop
+    if stop is None:
+        return [], ["next_stop_service"]
+    found = [
+        Reading("fuel_to_add", stop.fuel_l, "Fuel the driver has selected to add", "l")
+        if stop.fuel_l
+        else _phrase("fuel_to_add", ("none", "yok"), "No fuel is selected")
+    ]
+    chosen = [name for name, change in zip(TYRES, stop.tyres, strict=True) if change]
+    if not chosen:
+        tyres = ("none", "yok")
+    elif len(chosen) == len(TYRES):
+        tyres = ("all four", "dördü de")
+    else:
+        tyres = (
+            " and ".join(name for name, _ in chosen),
+            " ve ".join(name for _, name in chosen),
+        )
+    found.append(_phrase("tyre_change", tyres, "Tyres the driver has selected to change"))
+    if stop.tyre_compound:
+        name = stop.tyre_compound
+        found.append(
+            _phrase(
+                "next_tyre_compound",
+                (name, _COMPOUNDS_TR.get(name, name)),
+                "Compound selected for those new tyres",
+            )
+        )
+    extras = [
+        say
+        for ticked, say in (
+            (stop.fast_repair, ("fast repair", "hızlı tamir")),
+            (stop.tearoff, ("windshield tear-off", "cam filmi")),
+        )
+        if ticked
+    ]
+    if extras:
+        found.append(
+            _phrase(
+                "other_service",
+                (" and ".join(say[0] for say in extras), " ve ".join(say[1] for say in extras)),
+                "Other services selected",
+            )
+        )
+    return found, []
+
+
 def _by_area(
     areas: dict[str, Callable[[TelemetryFrame], Readings]],
 ) -> Callable[[TelemetryFrame, dict[str, Any]], Readings]:
@@ -271,6 +321,7 @@ CONDITION_TOOLS: dict[str, Callable[[TelemetryFrame, dict[str, Any]], Readings]]
     "get_car_condition": _by_area(_CAR_AREAS),
     "get_track_conditions": _by_area(_TRACK_AREAS),
     "get_incidents": _incidents,
+    "get_next_stop_service": _next_stop,
 }
 
 
@@ -296,6 +347,14 @@ def definitions() -> list[dict[str, Any]]:
             "get_incidents",
             "Read the driver's incident points (the 'x' count), the session limit and points "
             "left before it. It does not say what happened or whose fault it was.",
+            {},
+            [],
+        ),
+        function_tool(
+            "get_next_stop_service",
+            "Read what the DRIVER has selected for the next pit stop: fuel to add, tyre change, "
+            "compound, fast repair. Reading only: it cannot change a selection, and it is not "
+            "advice on what to select or when to stop.",
             {},
             [],
         ),

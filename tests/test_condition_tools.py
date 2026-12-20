@@ -7,7 +7,7 @@ import pytest
 from test_lfm3_dialogue import call
 from test_ministral_telemetry import ask, setup
 
-from race_engineer.core.contracts import CarCondition, Incidents, TrackConditions
+from race_engineer.core.contracts import CarCondition, Incidents, NextStopService, TrackConditions
 from race_engineer.intelligence.fact_fallback import fallback_speech, radio_facts
 from race_engineer.intelligence.local_model import LocalIntelligenceError
 from race_engineer.telemetry.iracing import normalize_sample
@@ -271,3 +271,42 @@ def test_no_limit_unknown_limit_and_unknown_count_are_three_different_answers():
     )
     assert claims(INCIDENTS) == ({}, ("incidents:missing_current_value",))
     assert normalized(driver_incidents=-1).incidents.driver is None
+
+
+NEXT_STOP = call("get_next_stop_service")
+
+
+def test_next_stop_selections_are_read_from_the_pit_service_boxes():
+    names = ("Hard", "Wet")
+    stop = normalized(
+        pit_service_flags=0x7F, pit_service_fuel_l=45.04, pit_service_tyre_compound=1,
+        tyre_compound_names=names,
+    ).next_stop
+    assert stop == NextStopService(
+        fuel_l=45.04, tyres=(True,) * 4, tyre_compound="wet", fast_repair=True, tearoff=True,
+    )
+    # An amount stays typed in when its box is unticked; it won't be added.
+    assert normalized(pit_service_flags=0x0, pit_service_fuel_l=45.0).next_stop == NextStopService()
+
+
+def test_cleared_boxes_during_a_stop_are_unknown_not_nothing_selected():
+    assert normalized(pit_service_flags=0, on_pit_road=True).next_stop is None
+    assert normalized(pit_service_flags=1, on_pit_road=True).next_stop is not None
+    assert normalized(pit_service_flags=None).next_stop is None
+    assert claims(NEXT_STOP) == ({}, ("next_stop_service:missing_current_value",))
+
+
+def test_next_stop_reading_in_both_languages():
+    stop = NextStopService(
+        fuel_l=45.04, tyres=(True, False, True, False), tyre_compound="wet", fast_repair=True,
+    )
+    assert claims(NEXT_STOP, next_stop=stop)[0] == {
+        "fuel_to_add": "45 litres", "tyre_change": "front left and rear left",
+        "next_tyre_compound": "wet", "other_service": "fast repair",
+    }
+    assert plain(NEXT_STOP, "tr", next_stop=stop) == (
+        "Eklenecek yakıt, 45 litre. Lastik değişimi, sol ön ve sol arka."
+    )
+    assert plain(NEXT_STOP, next_stop=NextStopService(tyres=(True,) * 4)) == (
+        "Fuel to add, none. Tyre change, all four."
+    )
