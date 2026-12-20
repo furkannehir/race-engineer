@@ -97,6 +97,14 @@ class TrackConditions(ContractModel):
     air_temp_c: Annotated[float, Field(allow_inf_nan=False)] | None = None
 
 
+class Incidents(ContractModel):
+    """Incident points this session. The limit counts the whole team's points."""
+
+    driver: int | None = Field(default=None, ge=0)
+    team: int | None = Field(default=None, ge=0)
+    limit: Annotated[int, Field(gt=0)] | Literal["unlimited"] | None = None
+
+
 class OpponentState(ContractModel):
     driver_id: str = Field(min_length=1)
     position: int | None = Field(default=None, ge=1)
@@ -120,6 +128,7 @@ class TelemetryFrame(ContractModel):
     player: PlayerState
     car: CarCondition = CarCondition()
     track: TrackConditions = TrackConditions()
+    incidents: Incidents = Incidents()
     opponents: tuple[OpponentState, ...] = ()
     flags: tuple[RaceFlag, ...] = ()
     capabilities: tuple[str, ...] = ()

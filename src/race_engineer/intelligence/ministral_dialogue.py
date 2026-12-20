@@ -95,6 +95,7 @@ Use get_car_condition for damage, repairs, engine warnings, tyre compound and ty
 Tyre wear is as old as the last pit visit; never call it current.
 Use get_track_conditions for wet or dry track, rain, whether wet tyres are allowed and
 temperatures. It is the weather now; forecasts are unsupported.
+Use get_incidents for incident points and the incident limit.
 Overall race quality, actual grid, driver names and pit projections
 remain unsupported. Do not
 substitute another metric for missing information. No car-control actions exist.
@@ -124,6 +125,7 @@ Sayısal fark değişimi turdan tura hesaplanmalıdır; bu hesap henüz mevcut d
 Çoklu tur veya rakip temposu/tur başına fark değişimi henüz yok.
 Hasar, tamir, motor uyarıları, lastik hamuru ve aşınması için get_car_condition kullan.
 Pist ıslaklığı, yağmur, yağmur lastiği izni ve sıcaklıklar için get_track_conditions kullan.
+Olay puanı ve sınırı için get_incidents kullan.
 Gerçek başlangıç sırası, isimler, hava tahmini ve pit stratejisi
 mevcut değil. Bunlar veya araç ayarını DEĞİŞTİRME isteği için report_unavailable_information.
 Hiçbir ayarı değiştiremezsin. Tek bir zaman farkı yaklaşma eğilimi değildir.

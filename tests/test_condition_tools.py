@@ -7,7 +7,7 @@ import pytest
 from test_lfm3_dialogue import call
 from test_ministral_telemetry import ask, setup
 
-from race_engineer.core.contracts import CarCondition, TrackConditions
+from race_engineer.core.contracts import CarCondition, Incidents, TrackConditions
 from race_engineer.intelligence.fact_fallback import fallback_speech, radio_facts
 from race_engineer.intelligence.local_model import LocalIntelligenceError
 from race_engineer.telemetry.iracing import normalize_sample
@@ -236,3 +236,38 @@ def test_a_typed_temperature_is_checked_like_any_other_number(speech):
 def test_unreported_weather_is_unavailable_and_never_dry():
     assert claims(SURFACE)[0] == {} and len(claims(SURFACE)[1]) == 2
     assert claims(TEMPERATURE)[0] == {} and len(claims(TEMPERATURE)[1]) == 2
+
+
+INCIDENTS = call("get_incidents")
+
+
+def test_incident_points_count_towards_the_limit():
+    frame = normalized(driver_incidents=4, team_incidents=4, incident_limit=25)
+    assert frame.incidents == Incidents(driver=4, team=4, limit=25)
+    assert claims(INCIDENTS, incidents=frame.incidents)[0] == {
+        "incidents": "4 incident points", "incidents_left": "21 incident points",
+        "incident_limit": "25 incident points",
+    }
+    assert plain(INCIDENTS, "tr", incidents=frame.incidents) == (
+        "Olaylar, 4 olay puanı. Sınıra kalan, 21 olay puanı."
+    )
+
+
+def test_a_team_limit_counts_the_teams_points():
+    values, _ = claims(INCIDENTS, incidents=Incidents(driver=1, team=24, limit=25))
+    assert values["incidents"] == values["incidents_left"] == "1 incident point"
+    assert values["team_incidents"] == "24 incident points"
+    over = claims(INCIDENTS, incidents=Incidents(driver=30, team=30, limit=25))[0]
+    assert over["incidents_left"] == "0 incident points"
+
+
+def test_no_limit_unknown_limit_and_unknown_count_are_three_different_answers():
+    none = Incidents(driver=2, team=2, limit="unlimited")
+    assert claims(INCIDENTS, incidents=none) == (
+        {"incidents": "2 incident points", "incident_limit": "no limit"}, (),
+    )
+    assert claims(INCIDENTS, incidents=Incidents(driver=2))[1] == (
+        "incident_limit:missing_current_value",
+    )
+    assert claims(INCIDENTS) == ({}, ("incidents:missing_current_value",))
+    assert normalized(driver_incidents=-1).incidents.driver is None

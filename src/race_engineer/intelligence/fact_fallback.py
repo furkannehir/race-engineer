@@ -33,6 +33,8 @@ _LABELS: dict[str, tuple[str, str]] = {
     "wet_tyres": ("Wet tyres", "Yağmur lastiği"),
     "track_temp": ("Track temperature", "Pist sıcaklığı"),
     "air_temp": ("Air temperature", "Hava sıcaklığı"),
+    "incidents": ("Incidents", "Olaylar"),
+    "incidents_left": ("Left before the limit", "Sınıra kalan"),
     "required_repair_s": ("Required repairs", "Zorunlu tamir"),
     "optional_repair_s": ("Optional repairs", "İsteğe bağlı tamir"),
     "time_remaining_s": ("Time remaining", "Kalan süre"),

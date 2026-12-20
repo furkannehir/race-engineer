@@ -50,6 +50,9 @@ class IracingRawSample(ContractModel):
     precipitation: float | None = Field(default=None, allow_inf_nan=False)
     track_temp_c: float | None = Field(default=None, allow_inf_nan=False)
     air_temp_c: float | None = Field(default=None, allow_inf_nan=False)
+    driver_incidents: int | None = None
+    team_incidents: int | None = None
+    incident_limit: int | Literal["unlimited"] | None = None
     car_ahead_distance_m: float | None = Field(default=None, allow_inf_nan=False)
     car_behind_distance_m: float | None = Field(default=None, allow_inf_nan=False)
     car_idx_positions: tuple[int, ...] = ()

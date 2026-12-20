@@ -141,6 +141,7 @@ _UNIT_PATTERNS = {
     "l": r"(?:litres?|liters?|l|litre(?:dir)?)",
     "s": r"(?:seconds?|secs?|s|saniye)",
     "m": r"(?:metres?|meters?|m|metre)",
+    "incidents": r"(?:incidents?(?:\s+points?)?|points?|x|olay(?:\s+puanı)?)",
     "degrees": r"(?:degrees?(?:\s+celsius)?|°\s*c|derece)",
     "laps": r"(?:laps?|tur)",
     "lap": r"(?:laps?|tur)",

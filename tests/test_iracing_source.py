@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from race_engineer.telemetry.iracing.source import PyIrSdkSource
+from race_engineer.telemetry.iracing.source import PyIrSdkSource, _incident_limit
 
 
 class FakeSdk:
@@ -38,6 +38,7 @@ class FakeSdk:
                     }
                 ]
             },
+            "WeekendInfo": {"WeekendOptions": {"IncidentLimit": 25}},
             "SessionInfo": {"Sessions": [{"SessionNum": 1, "SessionType": "Race"}]},
         }
         self.freeze_calls = 0
@@ -78,6 +79,7 @@ def test_sdk_source_freezes_sample_and_discards_personal_metadata(
     assert sample.session_type == "Race"
     assert sample.drivers[0].user_id == 99
     assert sample.tyre_compound_names == ("Hard", "Wet")
+    assert sample.incident_limit == 25
     assert sample.tyre_tread == ()  # Not offered by this fake car.
     assert "Must Not Be Retained" not in sample.model_dump_json()
     assert sdk.freeze_calls == sdk.unfreeze_calls == 1
@@ -102,3 +104,11 @@ def test_sdk_source_unfreezes_buffer_when_read_fails(monkeypatch: pytest.MonkeyP
     with pytest.raises(KeyError):
         source.read()
     assert sdk.freeze_calls == sdk.unfreeze_calls == 1
+
+
+@pytest.mark.parametrize("value,expected", [
+    (25, 25), ("unlimited", "unlimited"), (0, None), ("", None), (None, None),
+])
+def test_incident_limit_keeps_unlimited_apart_from_unknown(value: object, expected: object) -> None:
+    assert _incident_limit({"WeekendOptions": {"IncidentLimit": value}}) == expected
+    assert _incident_limit({}) is None

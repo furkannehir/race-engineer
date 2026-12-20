@@ -225,6 +225,37 @@ _TRACK_AREAS: dict[str, Callable[[TelemetryFrame], Readings]] = {
 }
 
 
+def _points(metric: str, count: int, meaning: str) -> Reading:
+    say = (f"{count} incident point{'' if count == 1 else 's'}", f"{count} olay puanı")
+    return Reading(metric, count, meaning, "incidents", say)
+
+
+def _incidents(frame: TelemetryFrame, arguments: dict[str, Any]) -> Readings:
+    if arguments:
+        raise ValueError("get_incidents takes no arguments")
+    state = frame.incidents
+    if state.driver is None:
+        return [], ["incidents"]
+    found = [_points("incidents", state.driver, "The driver's incident points this session")]
+    counted = state.driver if state.team is None else state.team
+    if counted != state.driver:
+        found.append(_points("team_incidents", counted, "The whole team's points this session"))
+    if state.limit == "unlimited":
+        found.append(
+            _phrase("incident_limit", ("no limit", "sınır yok"), "This session has no limit")
+        )
+    elif state.limit is not None:
+        found.append(
+            _points(
+                "incidents_left",
+                max(0, state.limit - counted),
+                "Points left before the limit, already calculated",
+            )
+        )
+        found.append(_points("incident_limit", state.limit, "The session's incident limit"))
+    return found, [] if state.limit is not None else ["incident_limit"]
+
+
 def _by_area(
     areas: dict[str, Callable[[TelemetryFrame], Readings]],
 ) -> Callable[[TelemetryFrame, dict[str, Any]], Readings]:
@@ -239,6 +270,7 @@ def _by_area(
 CONDITION_TOOLS: dict[str, Callable[[TelemetryFrame, dict[str, Any]], Readings]] = {
     "get_car_condition": _by_area(_CAR_AREAS),
     "get_track_conditions": _by_area(_TRACK_AREAS),
+    "get_incidents": _incidents,
 }
 
 
@@ -259,6 +291,13 @@ def definitions() -> list[dict[str, Any]]:
             "tyres are allowed. about=temperature: track and air. No forecast and no tyre advice.",
             {"about": {"type": "string", "enum": list(_TRACK_AREAS)}},
             ["about"],
+        ),
+        function_tool(
+            "get_incidents",
+            "Read the driver's incident points (the 'x' count), the session limit and points "
+            "left before it. It does not say what happened or whose fault it was.",
+            {},
+            [],
         ),
     ]
 

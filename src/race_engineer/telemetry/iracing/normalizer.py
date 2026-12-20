@@ -6,6 +6,7 @@ from typing import Literal
 
 from race_engineer.core.contracts import (
     CarCondition,
+    Incidents,
     OpponentState,
     PlayerState,
     TelemetryFrame,
@@ -98,7 +99,7 @@ def _session_duration(value: float | None, *, zero: bool = False) -> float | Non
     return value if value is not None and (zero or value > 0) and value < 604800 else None
 
 
-def _valid_lap(value: int | None) -> int | None:
+def _valid_count(value: int | None) -> int | None:
     return value if value is not None and value >= 0 else None
 
 
@@ -202,7 +203,7 @@ def _opponents(sample: IracingRawSample, player_idx: int) -> tuple[OpponentState
             OpponentState(
                 driver_id=_driver_id(driver, car_idx),
                 position=position,
-                lap_number=_valid_lap(_at(sample.car_idx_laps_completed, car_idx)),
+                lap_number=_valid_count(_at(sample.car_idx_laps_completed, car_idx)),
                 gap_to_player_s=_same_lap_gap(sample, player_idx, car_idx),
             )
         )
@@ -328,8 +329,8 @@ def normalize_sample(sample: IracingRawSample) -> TelemetryFrame | None:
         session_time_total_s=_session_duration(sample.session_time_total_s),
         player=PlayerState(
             driver_id=_driver_id(drivers.get(player_idx), player_idx),
-            lap_number=_valid_lap(sample.lap),
-            laps_completed=_valid_lap(sample.laps_completed),
+            lap_number=_valid_count(sample.lap),
+            laps_completed=_valid_count(sample.laps_completed),
             last_lap_time_s=_positive(sample.last_lap_time_s),
             best_lap_time_s=_positive(sample.best_lap_time_s),
             position=_valid_positive_int(sample.player_position),
@@ -341,6 +342,11 @@ def normalize_sample(sample: IracingRawSample) -> TelemetryFrame | None:
         ),
         car=_car_condition(sample),
         track=_track_conditions(sample),
+        incidents=Incidents(
+            driver=_valid_count(sample.driver_incidents),
+            team=_valid_count(sample.team_incidents),
+            limit=sample.incident_limit,
+        ),
         opponents=_opponents(sample, player_idx),
         flags=flags,
         capabilities=capabilities,

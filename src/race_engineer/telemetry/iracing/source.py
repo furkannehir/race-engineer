@@ -5,7 +5,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from time import perf_counter
-from typing import Any, Protocol, cast
+from typing import Any, Literal, Protocol, cast
 
 from race_engineer.telemetry.iracing.raw import IracingDriverMetadata, IracingRawSample
 
@@ -35,7 +35,9 @@ SELECTED_VARIABLES = (
     "PitOptRepairLeft",
     "PitRepairLeft",
     "PlayerCarIdx",
+    "PlayerCarMyIncidentCount",
     "PlayerCarPosition",
+    "PlayerCarTeamIncidentCount",
     "PlayerTireCompound",
     "Precipitation",
     "SessionFlags",
@@ -132,6 +134,15 @@ def _tyre_compound_names(driver_info: object) -> tuple[str, ...]:
     return tuple(names.get(index, "") for index in range(max(names, default=-1) + 1))
 
 
+def _incident_limit(weekend_info: object) -> int | Literal["unlimited"] | None:
+    options = weekend_info.get("WeekendOptions") if isinstance(weekend_info, Mapping) else None
+    limit = options.get("IncidentLimit") if isinstance(options, Mapping) else None
+    if limit == "unlimited":
+        return "unlimited"
+    count = _optional_int(limit)
+    return count if count is not None and count > 0 else None
+
+
 class PyIrSdkSource:
     """Reads one internally consistent sample from iRacing's Windows memory map."""
 
@@ -153,6 +164,7 @@ class PyIrSdkSource:
         self._drivers: tuple[IracingDriverMetadata, ...] = ()
         self._session_types: dict[int, str] = {}
         self._tyre_compound_names: tuple[str, ...] = ()
+        self._incident_limit: int | Literal["unlimited"] | None = None
 
     def connect(self) -> bool:
         return bool(self._sdk.startup())
@@ -207,6 +219,7 @@ class PyIrSdkSource:
         self._drivers = tuple(sorted(drivers, key=lambda driver: driver.car_idx))
         self._session_types = session_types
         self._tyre_compound_names = compounds
+        self._incident_limit = _incident_limit(self._sdk["WeekendInfo"])
         self._metadata_update = update
         return True
 
@@ -266,6 +279,9 @@ class PyIrSdkSource:
             precipitation=_optional_float(values["Precipitation"]),
             track_temp_c=_optional_float(values["TrackTempCrew"]),
             air_temp_c=_optional_float(values["AirTemp"]),
+            driver_incidents=_optional_int(values["PlayerCarMyIncidentCount"]),
+            team_incidents=_optional_int(values["PlayerCarTeamIncidentCount"]),
+            incident_limit=self._incident_limit,
             car_ahead_distance_m=_optional_float(values["CarDistAhead"]),
             car_behind_distance_m=_optional_float(values["CarDistBehind"]),
             car_idx_positions=_int_tuple(values["CarIdxPosition"]),
