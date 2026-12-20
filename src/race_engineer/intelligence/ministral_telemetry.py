@@ -914,6 +914,15 @@ def bind_extended(speech: str, evidence: Evidence) -> str:
             speech,
             flags=re.I,
         )
+    for item in evidence:
+        # "45 litres selected" binds its number to a reading that already says "selected".
+        if item.metric == "fuel_to_add" and item.claim:
+            speech = re.sub(
+                re.escape(token(item)) + r"\s+(?:already\s+)?" + item.claim.split()[-1] + r"\b",
+                token(item),
+                speech,
+                flags=re.I,
+            )
     for item in numeric:
         if item.unit == "position":
             speech = speech.replace("P" + token(item), token(item))

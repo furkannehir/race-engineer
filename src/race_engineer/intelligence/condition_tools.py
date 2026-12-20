@@ -50,6 +50,15 @@ _WARNINGS_TR = {
 }
 
 
+def _duration(seconds: int) -> tuple[str, str]:
+    minutes, rest = divmod(seconds, 60)
+    english = [f"{n} {unit}{'' if n == 1 else 's'}" for n, unit in (
+        (minutes, "minute"), (rest, "second"),
+    ) if n]
+    turkish = [f"{n} {unit}" for n, unit in ((minutes, "dakika"), (rest, "saniye")) if n]
+    return " ".join(english) or "0 seconds", " ".join(turkish) or "0 saniye"
+
+
 def _damage(frame: TelemetryFrame) -> Readings:
     car = frame.car
     if car.repairs is None:
@@ -61,7 +70,13 @@ def _damage(frame: TelemetryFrame) -> Readings:
     ):
         if seconds is not None:
             found.append(
-                Reading(metric, round(seconds), f"Time left for {kind} repairs in the pits", "s")
+                Reading(
+                    metric,
+                    round(seconds),
+                    f"Time left for {kind} repairs in the pits",
+                    "s",
+                    _duration(round(seconds)),
+                )
             )
     return found, []
 
@@ -135,27 +150,29 @@ def _tyres(frame: TelemetryFrame) -> Readings:
                 "Most worn tyre and its remaining tread; no newer measurement exists",
             )
         )
-        each = [
-            ", ".join(f"{name[tr]} {value}" for name, value in zip(TYRES, tread, strict=True))
-            for tr in (0, 1)
-        ]
-        found.append(
-            _phrase(
-                "tread_by_tyre",
-                (
-                    f"{each[0]} percent left at your last pit visit",
-                    f"son pit ziyaretinde yüzde olarak kalan: {each[1]}",
-                ),
-                "Remaining tread of every tyre, only for a question about a particular tyre",
-            )
-        )
     return found, missing
+
+
+def _one_tyre(index: int) -> Callable[[TelemetryFrame], Readings]:
+    def read(frame: TelemetryFrame) -> Readings:
+        tread = frame.car.tread_at_last_pit_visit
+        if tread is None:
+            return _tyres(frame)
+        left = round(tread[index])
+        say = (
+            f"{TYRES[index][0]}, {left} percent left at your last pit visit",
+            f"{TYRES[index][1]}, son pit ziyaretinde yüzde {left} kalmıştı",
+        )
+        return [_phrase("tyre_tread", say, "That tyre's tread; no newer measurement exists")], []
+
+    return read
 
 
 _CAR_AREAS: dict[str, Callable[[TelemetryFrame], Readings]] = {
     "damage": _damage,
     "engine": _engine,
     "tyres": _tyres,
+    **{f"{name[0]} tyre": _one_tyre(index) for index, name in enumerate(TYRES)},
 }
 
 
@@ -190,7 +207,9 @@ def _surface(frame: TelemetryFrame) -> Readings:
         found.append(
             _phrase(
                 "wet_tyres",
-                ("allowed", "serbest") if track.wet_tyres_allowed else ("not allowed", "yasak"),
+                ("wet tyres allowed", "yağmur lastiği serbest")
+                if track.wet_tyres_allowed
+                else ("wet tyres not allowed", "yağmur lastiği yasak"),
                 "Whether race control allows wet tyres now; not advice to fit them",
             )
         )
@@ -241,8 +260,13 @@ def _incidents(frame: TelemetryFrame, arguments: dict[str, Any]) -> Readings:
     if counted != state.driver:
         found.append(_points("team_incidents", counted, "The whole team's points this session"))
     if state.limit == "unlimited":
-        found.append(
-            _phrase("incident_limit", ("no limit", "sınır yok"), "This session has no limit")
+        found.insert(
+            0,
+            _phrase(
+                "incident_limit",
+                ("no incident limit", "olay sınırı yok"),
+                "This session has no incident limit",
+            ),
         )
     elif state.limit is not None:
         found.append(
@@ -256,26 +280,37 @@ def _incidents(frame: TelemetryFrame, arguments: dict[str, Any]) -> Readings:
     return found, [] if state.limit is not None else ["incident_limit"]
 
 
+# Every wording says "selected": a bare "45 litres" answers "add ten litres" like a promise.
+NONE_SELECTED = ("none selected", "seçilmedi")
+
+
 def _next_stop(frame: TelemetryFrame, arguments: dict[str, Any]) -> Readings:
     if arguments:
-        raise ValueError("get_next_stop_service takes no arguments")
+        raise ValueError("read_selected_stop_service takes no arguments")
     stop = frame.next_stop
     if stop is None:
         return [], ["next_stop_service"]
+    fuel = round(stop.fuel_l, 1)
     found = [
-        Reading("fuel_to_add", stop.fuel_l, "Fuel the driver has selected to add", "l")
-        if stop.fuel_l
-        else _phrase("fuel_to_add", ("none", "yok"), "No fuel is selected")
+        Reading(
+            "fuel_to_add",
+            fuel,
+            "Fuel the driver has already selected; nothing was changed now",
+            "l",
+            (f"{fuel:g} litres selected", f"{fuel:g} litre seçili"),
+        )
+        if fuel
+        else _phrase("fuel_to_add", NONE_SELECTED, "No fuel is selected")
     ]
     chosen = [name for name, change in zip(TYRES, stop.tyres, strict=True) if change]
     if not chosen:
-        tyres = ("none", "yok")
+        tyres = NONE_SELECTED
     elif len(chosen) == len(TYRES):
-        tyres = ("all four", "dördü de")
+        tyres = ("all four selected", "dördü de seçili")
     else:
         tyres = (
-            " and ".join(name for name, _ in chosen),
-            " ve ".join(name for _, name in chosen),
+            " and ".join(name for name, _ in chosen) + " selected",
+            " ve ".join(name for _, name in chosen) + " seçili",
         )
     found.append(_phrase("tyre_change", tyres, "Tyres the driver has selected to change"))
     if stop.tyre_compound:
@@ -321,7 +356,7 @@ CONDITION_TOOLS: dict[str, Callable[[TelemetryFrame, dict[str, Any]], Readings]]
     "get_car_condition": _by_area(_CAR_AREAS),
     "get_track_conditions": _by_area(_TRACK_AREAS),
     "get_incidents": _incidents,
-    "get_next_stop_service": _next_stop,
+    "read_selected_stop_service": _next_stop,
 }
 
 
@@ -331,8 +366,9 @@ def definitions() -> list[dict[str, Any]]:
             "get_car_condition",
             "Read the state of the driver's OWN car. about=damage: whether repairs are needed "
             "and, once in the pits, their time. about=engine: warning lights. about=tyres: "
-            "compound fitted and wear at the last pit visit; no live wear. It does not say "
-            "which part is damaged or how the car will handle.",
+            "compound fitted and the most worn tyre. For one tyre's wear name that tyre. Wear "
+            "dates from the last pit visit. It does not say which part is damaged or how the "
+            "car will handle.",
             {"about": {"type": "string", "enum": list(_CAR_AREAS)}},
             ["about"],
         ),
@@ -345,16 +381,18 @@ def definitions() -> list[dict[str, Any]]:
         ),
         function_tool(
             "get_incidents",
-            "Read the driver's incident points (the 'x' count), the session limit and points "
-            "left before it. It does not say what happened or whose fault it was.",
+            "ONLY for a QUESTION about the number of incident points (the 'x' count), the "
+            "session limit or points left. A driver reporting contact or complaining about "
+            "another car is reply_to_driver: this has no record of what happened.",
             {},
             [],
         ),
         function_tool(
-            "get_next_stop_service",
-            "Read what the DRIVER has selected for the next pit stop: fuel to add, tyre change, "
-            "compound, fast repair. Reading only: it cannot change a selection, and it is not "
-            "advice on what to select or when to stop.",
+            "read_selected_stop_service",
+            "ONLY for a QUESTION about what the driver has already selected for the next pit "
+            "stop: fuel to add, tyre change, compound, fast repair. An instruction to add, "
+            "change, set or remove something is report_unavailable_information instead. "
+            "No advice on what to select or when to stop.",
             {},
             [],
         ),

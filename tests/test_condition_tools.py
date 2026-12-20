@@ -93,6 +93,10 @@ def test_damage_and_engine_readings_stay_on_their_topic_in_both_languages():
         "damage": "zorunlu tamir var", "required_repair_s": "20 saniye",
         "optional_repair_s": "41 saniye",
     }
+    # Recorded repairs run to several minutes.
+    slow = CarCondition(repairs="required", required_repair_s=353.2, optional_repair_s=61)
+    assert claims(DAMAGE, car=slow)[0]["required_repair_s"] == "5 minutes 53 seconds"
+    assert claims(DAMAGE, "tr", car=slow)[0]["optional_repair_s"] == "1 dakika 1 saniye"
     assert plain(ENGINE, car=car) == "Engine, water temperature and oil pressure warning."
     assert plain(ENGINE, "tr", car=car) == "Motor, su sıcaklığı ve yağ basıncı uyarısı."
     assert plain(ENGINE, car=CarCondition(engine_warnings=())) == "Engine, no warnings."
@@ -151,12 +155,17 @@ def test_tyre_wear_always_says_it_dates_from_the_last_pit_visit():
     assert claims(TYRES, car=WORN)[0] == {
         "tyre_compound": "hard",
         "most_worn_tyre": "front left, 94 percent left at your last pit visit",
-        "tread_by_tyre": "front left 94, front right 96, rear left 97, rear right 98 "
-        "percent left at your last pit visit",
     }
     assert plain(TYRES, "tr", car=WORN) == (
         "Lastik, sert. En aşınmış, sol ön, son pit ziyaretinde yüzde 94 kalmıştı."
     )
+    rear = call("get_car_condition", about="rear left tyre")
+    assert plain(rear, car=WORN) == "Tread, rear left, 97 percent left at your last pit visit."
+    assert plain(rear, "tr", car=WORN) == (
+        "Diş, sol arka, son pit ziyaretinde yüzde 97 kalmıştı."
+    )
+    unmeasured = CarCondition(tyre_compound="wet")
+    assert plain(rear, car=unmeasured) == plain(TYRES, car=unmeasured)
     even = WORN.model_copy(update={"tread_at_last_pit_visit": (99.9, 100.0, 100.0, 100.0)})
     assert claims(TYRES, car=even)[0]["most_worn_tyre"].startswith("all four, 100 percent")
 
@@ -197,11 +206,11 @@ def test_wet_tyre_question_is_answered_from_the_track_not_the_flags():
     # 2026-12-06 practice: "No active flags, so no wet tires."
     app, _ = app_with(
         ChatReply(None, (SURFACE,)),
-        ChatReply("Track is {{track_wetness}}, wet tyres are {{wet_tyres}}."),
+        ChatReply("Track is {{track_wetness}}, {{wet_tyres}}."),
         track=TrackConditions(wetness="dry", wet_tyres_allowed=False, raining=False),
     )
     answer = asyncio.run(app.respond(ask(app, "Do I need wet tyres?")))
-    assert answer.text == "Track is dry, wet tyres are not allowed."
+    assert answer.text == "Track is dry, wet tyres not allowed."
 
 
 def test_surface_and_temperature_readings_stay_on_their_topic_in_both_languages():
@@ -209,8 +218,12 @@ def test_surface_and_temperature_readings_stay_on_their_topic_in_both_languages(
         wetness="lightly wet", wet_tyres_allowed=True, raining=True,
         track_temp_c=31.6, air_temp_c=24.2,
     )
-    assert plain(SURFACE, track=track) == "Track, lightly wet. Wet tyres, allowed."
-    assert plain(SURFACE, "tr", track=track) == "Pist, hafif ıslak. Yağmur lastiği, serbest."
+    assert plain(SURFACE, track=track) == (
+        "Track, lightly wet. Race control, wet tyres allowed."
+    )
+    assert plain(SURFACE, "tr", track=track) == (
+        "Pist, hafif ıslak. Yarış yönetimi, yağmur lastiği serbest."
+    )
     assert plain(TEMPERATURE, track=track) == (
         "Track temperature, 32 degrees. Air temperature, 24 degrees."
     )
@@ -264,7 +277,11 @@ def test_a_team_limit_counts_the_teams_points():
 def test_no_limit_unknown_limit_and_unknown_count_are_three_different_answers():
     none = Incidents(driver=2, team=2, limit="unlimited")
     assert claims(INCIDENTS, incidents=none) == (
-        {"incidents": "2 incident points", "incident_limit": "no limit"}, (),
+        {"incidents": "2 incident points", "incident_limit": "no incident limit"}, (),
+    )
+    # The limit comes first, so a plain answer about it doesn't stop at the count.
+    assert plain(INCIDENTS, incidents=none) == (
+        "This session, no incident limit. Incidents, 2 incident points."
     )
     assert claims(INCIDENTS, incidents=Incidents(driver=2))[1] == (
         "incident_limit:missing_current_value",
@@ -273,7 +290,7 @@ def test_no_limit_unknown_limit_and_unknown_count_are_three_different_answers():
     assert normalized(driver_incidents=-1).incidents.driver is None
 
 
-NEXT_STOP = call("get_next_stop_service")
+NEXT_STOP = call("read_selected_stop_service")
 
 
 def test_next_stop_selections_are_read_from_the_pit_service_boxes():
@@ -301,12 +318,25 @@ def test_next_stop_reading_in_both_languages():
         fuel_l=45.04, tyres=(True, False, True, False), tyre_compound="wet", fast_repair=True,
     )
     assert claims(NEXT_STOP, next_stop=stop)[0] == {
-        "fuel_to_add": "45 litres", "tyre_change": "front left and rear left",
+        "fuel_to_add": "45 litres selected",
+        "tyre_change": "front left and rear left selected",
         "next_tyre_compound": "wet", "other_service": "fast repair",
     }
     assert plain(NEXT_STOP, "tr", next_stop=stop) == (
-        "Eklenecek yakıt, 45 litre. Lastik değişimi, sol ön ve sol arka."
+        "Yakıt, 45 litre seçili. Yeni lastik, sol ön ve sol arka seçili."
     )
     assert plain(NEXT_STOP, next_stop=NextStopService(tyres=(True,) * 4)) == (
-        "Fuel to add, none. Tyre change, all four."
+        "Fuel, none selected. New tyres, all four selected."
     )
+
+
+@pytest.mark.parametrize("draft", [
+    "45 litres selected.", "{{fuel_to_add}} already selected.", "45 litres.",
+])
+def test_next_stop_fuel_is_always_spoken_as_a_selection(draft):
+    # "You're adding 30 litres" sounded like the engineer had carried out an instruction.
+    app, _ = app_with(
+        ChatReply(None, (NEXT_STOP,)), ChatReply(draft), next_stop=NextStopService(fuel_l=45),
+    )
+    answer = asyncio.run(app.respond(ask(app, "How much fuel at the stop?")))
+    assert answer.text == "45 litres selected."

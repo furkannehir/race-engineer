@@ -83,16 +83,19 @@
       {"question": "He just hit me!", "tool": "reply_to_driver"}
     ]},
     {"id": "next-stop", "language": "en", "turns": [
-      {"question": "How much fuel are we taking at the stop?", "update": {"next_stop": {"fuel_l": 45.0, "tyres": [true, true, true, true], "tyre_compound": "hard"}}, "tool": "get_next_stop_service"},
-      {"question": "Are we changing tyres?", "update": {"next_stop": {"fuel_l": 30.0}}, "tool": "get_next_stop_service"},
-      {"question": "Add ten litres more at the stop", "unavailable": true}
+      {"question": "How much fuel are we taking at the stop?", "update": {"next_stop": {"fuel_l": 45.0, "tyres": [true, true, true, true], "tyre_compound": "hard"}}, "tool": "read_selected_stop_service"},
+      {"question": "Are we changing tyres?", "update": {"next_stop": {"fuel_l": 30.0}}, "tool": "read_selected_stop_service"},
+      {"question": "Add ten litres more at the stop", "unavailable": true},
+      {"question": "Don't change the tyres", "unavailable": true},
+      {"question": "Put wets on at the next stop", "unavailable": true}
     ]},
     {"id": "car-condition-turkish", "language": "tr", "turns": [
       {"question": "Arabada hasar var mı?", "update": {"car": {"repairs": "optional", "engine_warnings": []}}, "tool": "get_car_condition"},
+      {"question": "Bana çarptı!", "update": {"incidents": {"driver": 4, "team": 4, "limit": 25}}, "tool": "reply_to_driver"},
       {"question": "Lastikler ne durumda?", "update": {"car": {"tyre_compound": "wet", "tread_at_last_pit_visit": [94, 96, 97, 98]}}, "tool": "get_car_condition"},
       {"question": "Pist ıslak mı?", "update": {"track": {"wetness": "lightly wet", "wet_tyres_allowed": true, "raining": false}}, "tool": "get_track_conditions"},
       {"question": "Kaç olay puanım var?", "update": {"incidents": {"driver": 4, "team": 4, "limit": 25}}, "tool": "get_incidents"},
-      {"question": "Pitte ne kadar yakıt alacağız?", "update": {"next_stop": {"fuel_l": 45.0, "tyres": [true, true, true, true]}}, "tool": "get_next_stop_service"}
+      {"question": "Pitte ne kadar yakıt alacağız?", "update": {"next_stop": {"fuel_l": 45.0, "tyres": [true, true, true, true]}}, "tool": "read_selected_stop_service"}
     ]},
     {"id": "turkish-readings-experimental", "language": "tr", "turns": [
       {"question": "Orada mısın?", "tool": "reply_to_driver"},
