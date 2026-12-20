@@ -61,6 +61,16 @@ class PlayerState(ContractModel):
     car_behind_distance_m: NonNegativeFloat | None = None
 
 
+class CarCondition(ContractModel):
+    """What the simulator reports about the player's car. None means not reported."""
+
+    repairs: Literal["none", "optional", "required"] | None = None
+    # Known only in the pits: the simulator leaves them at zero on track, damaged or not.
+    required_repair_s: NonNegativeFloat | None = None
+    optional_repair_s: NonNegativeFloat | None = None
+    engine_warnings: tuple[str, ...] | None = None
+
+
 class OpponentState(ContractModel):
     driver_id: str = Field(min_length=1)
     position: int | None = Field(default=None, ge=1)
@@ -82,6 +92,7 @@ class TelemetryFrame(ContractModel):
     session_time_remaining_s: Annotated[float, Field(ge=0, lt=604800)] | None = None
     session_time_total_s: Annotated[float, Field(gt=0, lt=604800)] | None = None
     player: PlayerState
+    car: CarCondition = CarCondition()
     opponents: tuple[OpponentState, ...] = ()
     flags: tuple[RaceFlag, ...] = ()
     capabilities: tuple[str, ...] = ()

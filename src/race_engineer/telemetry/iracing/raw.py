@@ -39,6 +39,9 @@ class IracingRawSample(ContractModel):
     speed_mps: float | None = Field(default=None, allow_inf_nan=False)
     fuel_l: float | None = Field(default=None, allow_inf_nan=False)
     on_pit_road: bool | None = None
+    engine_warnings: int | None = Field(default=None, ge=0)
+    required_repair_s: float | None = Field(default=None, allow_inf_nan=False)
+    optional_repair_s: float | None = Field(default=None, allow_inf_nan=False)
     car_ahead_distance_m: float | None = Field(default=None, allow_inf_nan=False)
     car_behind_distance_m: float | None = Field(default=None, allow_inf_nan=False)
     car_idx_positions: tuple[int, ...] = ()

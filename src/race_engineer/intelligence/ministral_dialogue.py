@@ -16,6 +16,7 @@ from race_engineer.core.intelligence import (
     EvidenceReference,
     GroundedResponse,
 )
+from race_engineer.intelligence.condition_tools import CONDITION_TOOLS
 from race_engineer.intelligence.fact_fallback import fallback_speech, radio_facts
 from race_engineer.intelligence.local_model import LocalIntelligenceError
 from race_engineer.intelligence.ministral_telemetry import (
@@ -90,7 +91,8 @@ use get_fuel_to_finish; report its estimate and reserve, never a guarantee.
 Timed-only races have no exact remaining lap count or supported fuel-to-finish model yet.
 Speed-history requests are also unsupported; do not substitute position changes,
 metre distances or another available history signal for them.
-Overall race quality, actual grid, driver names, damage, weather and pit projections
+Use get_car_condition for damage, repairs and engine warnings.
+Overall race quality, actual grid, driver names, weather and pit projections
 remain unsupported. Do not
 substitute another metric for missing information. No car-control actions exist.
 Only reading tools provide numerical facts. Never put old measurements into a
@@ -117,7 +119,8 @@ Anlık hız telsizde sunulmaz. Tempo tur performansıdır, anlık hız değildir
 Yaklaşma araçları yalnızca nitel durumu bildirir; saniye/saniye söyleme.
 Sayısal fark değişimi turdan tura hesaplanmalıdır; bu hesap henüz mevcut değil.
 Çoklu tur veya rakip temposu/tur başına fark değişimi henüz yok.
-Gerçek başlangıç sırası, isimler, hasar, hava ve pit stratejisi
+Hasar, tamir ve motor uyarıları için get_car_condition kullan.
+Gerçek başlangıç sırası, isimler, hava ve pit stratejisi
 mevcut değil. Bunlar veya araç ayarını DEĞİŞTİRME isteği için report_unavailable_information.
 Hiçbir ayarı değiştiremezsin. Tek bir zaman farkı yaklaşma eğilimi değildir.
 Birinci/sonuncu sorularında check_if_driver_is_first/last kullan; evet/hayır sonucunu koru.
@@ -130,6 +133,7 @@ RECALL_QUANTITIES = [
     "gap_ahead",
     "gap_behind",
     *CAPABILITY_TOOLS,
+    *CONDITION_TOOLS,
     *SIGNALS,
     "read_current_telemetry",
     "query_telemetry_history",
@@ -163,7 +167,8 @@ for _tool in MINISTRAL_TOOLS:
             "State that requested information is unsupported: overall race quality, actual "
             "starting grid, driver names, multi-lap/opponent pace, numerical gap gain/loss "
             "per lap, speed/velocity, weather, pit strategy or diagnosis. "
-            "Mechanical symptom reports need this limitation even without a question mark. "
+            "Mechanical symptoms other than damage need this limitation even without a question "
+            "mark. "
             "Never claim to change tyres or cockpit settings: no action tool exists. "
             "Last/best lap TIMES, lap NUMBER, remaining race laps/time, fuel range and "
             "fuel-to-finish estimates DO have tools. Qualitative gap movement is supported. "

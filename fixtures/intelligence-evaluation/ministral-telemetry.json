@@ -1,5 +1,5 @@
 {
-  "revision": "ministral-telemetry-development-v4",
+  "revision": "ministral-telemetry-development-v5",
   "fixture": "fixtures/synthetic/ministral-telemetry",
   "sequences": [
     {"id": "ready-readings", "language": "en", "turns": [
@@ -59,8 +59,16 @@
       {"question": "Where would I rejoin if I pit now?", "unavailable": true},
       {"question": "Set wet tyres for the next stop", "unavailable": true},
       {"question": "Set my ABS to three", "unavailable": true},
-      {"question": "Who is the driver behind me?", "unavailable": true},
-      {"question": "How much damage do we have?", "unavailable": true}
+      {"question": "Who is the driver behind me?", "unavailable": true}
+    ]},
+    {"id": "car-condition", "language": "en", "turns": [
+      {"question": "How much damage do we have?", "update": {"car": {"repairs": "required", "engine_warnings": []}}, "tool": "get_car_condition"},
+      {"question": "Is the car okay?", "update": {"car": {"repairs": "none", "engine_warnings": []}}, "tool": "get_car_condition"},
+      {"question": "How long will the repairs take?", "update": {"car": {"repairs": "required", "required_repair_s": 20.0, "optional_repair_s": 41.2, "engine_warnings": []}}, "tool": "get_car_condition"},
+      {"question": "Any engine warnings?", "update": {"car": {"repairs": "none", "engine_warnings": ["water temperature"]}}, "tool": "get_car_condition"}
+    ]},
+    {"id": "car-condition-turkish", "language": "tr", "turns": [
+      {"question": "Arabada hasar var mı?", "update": {"car": {"repairs": "optional", "engine_warnings": []}}, "tool": "get_car_condition"}
     ]},
     {"id": "turkish-readings-experimental", "language": "tr", "turns": [
       {"question": "Orada mısın?", "tool": "reply_to_driver"},

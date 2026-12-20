@@ -25,6 +25,13 @@ from race_engineer.intelligence.capabilities import (
     _POSITION_WINDOW_S,
     DeterministicRaceCapabilities,
 )
+from race_engineer.intelligence.condition_tools import (
+    CONDITION_TOOLS,
+    read_condition,
+)
+from race_engineer.intelligence.condition_tools import (
+    definitions as condition_definitions,
+)
 from race_engineer.intelligence.local_model import LocalIntelligenceError
 from race_engineer.intelligence.native_dialogue import Evidence, Messages, ToolResults
 from race_engineer.intelligence.native_model import NativeToolCall, function_tool
@@ -457,7 +464,7 @@ class ReadOnlyRaceTools:
                 "opponent position/completed-lap count/signed gap. Select only requested signals. "
                 "Use opponent_position for a specific classified car, otherwise opponent selects "
                 "ahead/behind/leader. No speed/velocity, multi-lap pace trends, driver names, "
-                "damage, weather or car controls. "
+                "weather or car controls. For damage use get_car_condition. "
                 "For fresh current position/gaps prefer their dedicated tools.",
                 {
                     "signals": {
@@ -518,11 +525,16 @@ class ReadOnlyRaceTools:
                 ["source", "signal", "operation"],
             )
         )
-        return tools
+        return [*tools, *condition_definitions()]
 
     @staticmethod
     def is_tool(name: str) -> bool:
-        return name in {*CAPABILITY_TOOLS, "read_current_telemetry", "query_telemetry_history"}
+        return name in {
+            *CAPABILITY_TOOLS,
+            *CONDITION_TOOLS,
+            "read_current_telemetry",
+            "query_telemetry_history",
+        }
 
     def _opponent(self, selection: str, position: int | None) -> OpponentState | None:
         if selection not in {"ahead", "behind", "leader"}:
@@ -574,7 +586,16 @@ class ReadOnlyRaceTools:
         try:
             evidence: list[EvidenceItem] = []
             unknowns: list[str] = []
-            if call.name in CAPABILITY_TOOLS:
+            meanings = self.meanings
+            if call.name in CONDITION_TOOLS:
+                evidence, unknowns, condition_meanings = read_condition(
+                    call.name,
+                    call.arguments,
+                    self.memory.latest_context().frame,
+                    self.language,
+                )
+                meanings = {**meanings, **condition_meanings}
+            elif call.name in CAPABILITY_TOOLS:
                 if call.arguments:
                     raise ValueError("calculation takes no arguments")
                 capability = CAPABILITY_TOOLS[call.name]
@@ -737,11 +758,13 @@ class ReadOnlyRaceTools:
                         if history.window_s is not None:
                             evidence.append(self._window_evidence(history.window_s, "current"))
             rendered = tuple(
-                item.model_copy(update={"claim": display_claim(item, self.language)})
+                item
+                if call.name in CONDITION_TOOLS and item.claim
+                else item.model_copy(update={"claim": display_claim(item, self.language)})
                 for item in evidence
             )
             return (
-                reading_message(call, rendered, unknowns, self.meanings),
+                reading_message(call, rendered, unknowns, meanings),
                 rendered,
                 tuple(unknowns),
             )

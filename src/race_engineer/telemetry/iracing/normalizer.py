@@ -1,8 +1,9 @@
 """Pure conversion from selected iRacing fields to stable domain contracts."""
 
 import math
+from typing import Literal
 
-from race_engineer.core.contracts import OpponentState, PlayerState, TelemetryFrame
+from race_engineer.core.contracts import CarCondition, OpponentState, PlayerState, TelemetryFrame
 from race_engineer.core.enums import RaceFlag, SessionPhase
 from race_engineer.telemetry.iracing.raw import IracingDriverMetadata, IracingRawSample
 
@@ -16,6 +17,20 @@ FLAG_YELLOW_WAVING = 0x0100
 FLAG_CAUTION = 0x4000
 FLAG_CAUTION_WAVING = 0x8000
 FLAG_BLACK = 0x010000
+FLAG_REPAIR = 0x100000
+
+# EngineWarnings bits. The pit limiter and rev limiter are not faults.
+WARNING_STALLED = 0x0008
+WARNING_REQUIRED_REPAIR = 0x0080
+WARNING_OPTIONAL_REPAIR = 0x0100
+ENGINE_FAULTS = (
+    (0x0001, "water temperature"),
+    (0x0040, "oil temperature"),
+    (0x0002, "fuel pressure"),
+    (0x0004, "oil pressure"),
+)
+# A stopped engine has no fuel or oil pressure, so those lights mean nothing then.
+PRESSURE_WARNINGS = 0x0002 | 0x0004
 
 SESSION_PARADE_LAPS = 3
 SESSION_RACING = 4
@@ -49,7 +64,7 @@ def _valid_positive_int(value: int | None) -> int | None:
     return value if value is not None and value > 0 else None
 
 
-def _lap_time(value: float | None) -> float | None:
+def _positive(value: float | None) -> float | None:
     value = _valid_non_negative(value)
     return value if value is not None and value > 0 else None
 
@@ -178,6 +193,34 @@ def _opponents(sample: IracingRawSample, player_idx: int) -> tuple[OpponentState
     )
 
 
+def _car_condition(sample: IracingRawSample) -> CarCondition:
+    """Damage comes from the warning lights and repair flag, not from the repair timers.
+
+    In recorded sessions the timers read zero on track in damaged cars and fill in only at
+    the pit stall, so zero must never be read as a healthy car.
+    """
+    lights = sample.engine_warnings
+    repair_flag = bool((sample.session_flags or 0) & FLAG_REPAIR)
+    repairs: Literal["none", "optional", "required"] | None
+    if repair_flag or (lights is not None and lights & WARNING_REQUIRED_REPAIR):
+        repairs = "required"
+    elif lights is None:
+        repairs = None
+    else:
+        repairs = "optional" if lights & WARNING_OPTIONAL_REPAIR else "none"
+    warnings: tuple[str, ...] | None = None
+    if lights is not None:
+        if lights & WARNING_STALLED:
+            lights &= ~PRESSURE_WARNINGS
+        warnings = tuple(name for bit, name in ENGINE_FAULTS if lights & bit)
+    return CarCondition(
+        repairs=repairs,
+        required_repair_s=_positive(sample.required_repair_s),
+        optional_repair_s=_positive(sample.optional_repair_s),
+        engine_warnings=warnings,
+    )
+
+
 def normalize_sample(sample: IracingRawSample) -> TelemetryFrame | None:
     """Return `None` until the source exposes the minimum identity and timing fields."""
 
@@ -231,8 +274,8 @@ def normalize_sample(sample: IracingRawSample) -> TelemetryFrame | None:
             driver_id=_driver_id(drivers.get(player_idx), player_idx),
             lap_number=_valid_lap(sample.lap),
             laps_completed=_valid_lap(sample.laps_completed),
-            last_lap_time_s=_lap_time(sample.last_lap_time_s),
-            best_lap_time_s=_lap_time(sample.best_lap_time_s),
+            last_lap_time_s=_positive(sample.last_lap_time_s),
+            best_lap_time_s=_positive(sample.best_lap_time_s),
             position=_valid_positive_int(sample.player_position),
             speed_mps=_valid_non_negative(sample.speed_mps),
             fuel_l=_valid_non_negative(sample.fuel_l),
@@ -240,6 +283,7 @@ def normalize_sample(sample: IracingRawSample) -> TelemetryFrame | None:
             car_ahead_distance_m=_valid_non_negative(sample.car_ahead_distance_m),
             car_behind_distance_m=_valid_non_negative(sample.car_behind_distance_m),
         ),
+        car=_car_condition(sample),
         opponents=_opponents(sample, player_idx),
         flags=flags,
         capabilities=capabilities,

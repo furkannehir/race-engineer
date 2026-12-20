@@ -24,6 +24,10 @@ _LABELS: dict[str, tuple[str, str]] = {
     "race_laps_remaining": ("Laps remaining", "Kalan tur"),
     "laps_completed": ("Laps completed", "Tamamlanan tur"),
     "total_laps": ("Race distance", "Yarış mesafesi"),
+    "damage": ("Damage", "Hasar"),
+    "engine_warnings": ("Engine", "Motor"),
+    "required_repair_s": ("Required repairs", "Zorunlu tamir"),
+    "optional_repair_s": ("Optional repairs", "İsteğe bağlı tamir"),
     "time_remaining_s": ("Time remaining", "Kalan süre"),
 }
 _GAP_LABELS = {
