@@ -31,6 +31,7 @@ from race_engineer.core.enums import (
 
 NonNegativeFloat = Annotated[float, Field(ge=0, allow_inf_nan=False)]
 Confidence = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
+Percent = Annotated[float, Field(ge=0, le=100, allow_inf_nan=False)]
 Priority = Annotated[int, Field(ge=0, le=100)]
 
 
@@ -69,6 +70,10 @@ class CarCondition(ContractModel):
     required_repair_s: NonNegativeFloat | None = None
     optional_repair_s: NonNegativeFloat | None = None
     engine_warnings: tuple[str, ...] | None = None
+    tyre_compound: str | None = None
+    # Percent of tread left, front left, front right, rear left, rear right. The simulator
+    # measures it only in the pits, so it is as old as the last pit visit.
+    tread_at_last_pit_visit: tuple[Percent, Percent, Percent, Percent] | None = None
 
 
 class OpponentState(ContractModel):

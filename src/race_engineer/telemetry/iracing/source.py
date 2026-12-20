@@ -12,6 +12,11 @@ from race_engineer.telemetry.iracing.raw import IracingDriverMetadata, IracingRa
 Clock = Callable[[], datetime]
 MonotonicClock = Callable[[], float]
 
+# Tread left across each tyre: front left, front right, rear left, rear right.
+TREAD_VARIABLES = tuple(
+    f"{tyre}wear{zone}" for tyre in ("LF", "RF", "LR", "RR") for zone in ("L", "M", "R")
+)
+
 SELECTED_VARIABLES = (
     "CarDistAhead",
     "CarDistBehind",
@@ -30,6 +35,7 @@ SELECTED_VARIABLES = (
     "PitRepairLeft",
     "PlayerCarIdx",
     "PlayerCarPosition",
+    "PlayerTireCompound",
     "SessionFlags",
     "SessionNum",
     "SessionState",
@@ -41,6 +47,7 @@ SELECTED_VARIABLES = (
     "SessionTimeTotal",
     "SessionUniqueID",
     "Speed",
+    *TREAD_VARIABLES,
 )
 
 
@@ -105,6 +112,21 @@ def _float_tuple(value: object) -> tuple[float, ...]:
     )
 
 
+def _tyre_compound_names(driver_info: object) -> tuple[str, ...]:
+    """Each car lists its own compounds; the telemetry gives only an index into them."""
+    tyres = driver_info.get("DriverTires") if isinstance(driver_info, Mapping) else None
+    if not isinstance(tyres, Sequence):
+        return ()
+    names: dict[int, str] = {}
+    for tyre in tyres:
+        if isinstance(tyre, Mapping):
+            index = _optional_int(tyre.get("TireIndex"))
+            name = tyre.get("TireCompoundType")
+            if index is not None and isinstance(name, str):
+                names[index] = name
+    return tuple(names.get(index, "") for index in range(max(names, default=-1) + 1))
+
+
 class PyIrSdkSource:
     """Reads one internally consistent sample from iRacing's Windows memory map."""
 
@@ -125,6 +147,7 @@ class PyIrSdkSource:
         self._metadata_update: int | None = None
         self._drivers: tuple[IracingDriverMetadata, ...] = ()
         self._session_types: dict[int, str] = {}
+        self._tyre_compound_names: tuple[str, ...] = ()
 
     def connect(self) -> bool:
         return bool(self._sdk.startup())
@@ -161,6 +184,8 @@ class PyIrSdkSource:
                         )
                     )
 
+        compounds = _tyre_compound_names(driver_info)
+
         session_types: dict[int, str] = {}
         session_info = self._sdk["SessionInfo"]
         if isinstance(session_info, Mapping):
@@ -176,6 +201,7 @@ class PyIrSdkSource:
 
         self._drivers = tuple(sorted(drivers, key=lambda driver: driver.car_idx))
         self._session_types = session_types
+        self._tyre_compound_names = compounds
         self._metadata_update = update
         return True
 
@@ -223,6 +249,13 @@ class PyIrSdkSource:
             engine_warnings=_optional_int(values["EngineWarnings"]),
             required_repair_s=_optional_float(values["PitRepairLeft"]),
             optional_repair_s=_optional_float(values["PitOptRepairLeft"]),
+            tyre_compound=_optional_int(values["PlayerTireCompound"]),
+            tyre_compound_names=self._tyre_compound_names,
+            tyre_tread=tuple(
+                value
+                for name in TREAD_VARIABLES
+                if (value := _optional_float(values[name])) is not None
+            ),
             car_ahead_distance_m=_optional_float(values["CarDistAhead"]),
             car_behind_distance_m=_optional_float(values["CarDistBehind"]),
             car_idx_positions=_int_tuple(values["CarIdxPosition"]),

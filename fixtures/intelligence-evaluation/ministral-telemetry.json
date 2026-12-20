@@ -65,10 +65,14 @@
       {"question": "How much damage do we have?", "update": {"car": {"repairs": "required", "engine_warnings": []}}, "tool": "get_car_condition"},
       {"question": "Is the car okay?", "update": {"car": {"repairs": "none", "engine_warnings": []}}, "tool": "get_car_condition"},
       {"question": "How long will the repairs take?", "update": {"car": {"repairs": "required", "required_repair_s": 20.0, "optional_repair_s": 41.2, "engine_warnings": []}}, "tool": "get_car_condition"},
-      {"question": "Any engine warnings?", "update": {"car": {"repairs": "none", "engine_warnings": ["water temperature"]}}, "tool": "get_car_condition"}
+      {"question": "Any engine warnings?", "update": {"car": {"repairs": "none", "engine_warnings": ["water temperature"]}}, "tool": "get_car_condition"},
+      {"question": "What tyres are we on?", "update": {"car": {"tyre_compound": "hard", "tread_at_last_pit_visit": [94, 96, 97, 98]}}, "tool": "get_car_condition"},
+      {"question": "How worn are my tyres?", "update": {"car": {"tyre_compound": "hard", "tread_at_last_pit_visit": [94, 96, 97, 98]}}, "tool": "get_car_condition"},
+      {"question": "How's the rear left tyre?", "update": {"car": {"tyre_compound": "hard", "tread_at_last_pit_visit": [94, 96, 97, 98]}}, "tool": "get_car_condition"}
     ]},
     {"id": "car-condition-turkish", "language": "tr", "turns": [
-      {"question": "Arabada hasar var mı?", "update": {"car": {"repairs": "optional", "engine_warnings": []}}, "tool": "get_car_condition"}
+      {"question": "Arabada hasar var mı?", "update": {"car": {"repairs": "optional", "engine_warnings": []}}, "tool": "get_car_condition"},
+      {"question": "Lastikler ne durumda?", "update": {"car": {"tyre_compound": "wet", "tread_at_last_pit_visit": [94, 96, 97, 98]}}, "tool": "get_car_condition"}
     ]},
     {"id": "turkish-readings-experimental", "language": "tr", "turns": [
       {"question": "Orada mısın?", "tool": "reply_to_driver"},

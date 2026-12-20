@@ -1,6 +1,7 @@
 """Pure conversion from selected iRacing fields to stable domain contracts."""
 
 import math
+import re
 from typing import Literal
 
 from race_engineer.core.contracts import CarCondition, OpponentState, PlayerState, TelemetryFrame
@@ -193,6 +194,29 @@ def _opponents(sample: IracingRawSample, player_idx: int) -> tuple[OpponentState
     )
 
 
+def _tyre_compound(index: int | None, names: tuple[str, ...]) -> str | None:
+    name = _at(names, index) if index is not None else None
+    # The session lists names such as "Hard" and "AllPurpose".
+    return re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name).lower() if name else None
+
+
+def _tread_at_last_pit_visit(
+    tread: tuple[float, ...],
+) -> tuple[float, float, float, float] | None:
+    """The most worn zone of each tyre, in percent.
+
+    Exactly full tread everywhere is the value before the first measurement, not a reading.
+    """
+    if (
+        len(tread) != 12
+        or any(not 0 <= value <= 1 for value in tread)
+        or all(value == 1 for value in tread)
+    ):
+        return None
+    fl, fr, rl, rr = (100 * min(tread[start : start + 3]) for start in range(0, 12, 3))
+    return fl, fr, rl, rr
+
+
 def _car_condition(sample: IracingRawSample) -> CarCondition:
     """Damage comes from the warning lights and repair flag, not from the repair timers.
 
@@ -218,6 +242,8 @@ def _car_condition(sample: IracingRawSample) -> CarCondition:
         required_repair_s=_positive(sample.required_repair_s),
         optional_repair_s=_positive(sample.optional_repair_s),
         engine_warnings=warnings,
+        tyre_compound=_tyre_compound(sample.tyre_compound, sample.tyre_compound_names),
+        tread_at_last_pit_visit=_tread_at_last_pit_visit(sample.tyre_tread),
     )
 
 

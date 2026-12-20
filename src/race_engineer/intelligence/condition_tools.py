@@ -81,9 +81,81 @@ def _engine(frame: TelemetryFrame) -> Readings:
     return [_phrase("engine_warnings", say, "Engine warning lights that are on now")], []
 
 
+_COMPOUNDS_TR = {
+    "soft": "yumuşak",
+    "medium": "orta",
+    "hard": "sert",
+    "wet": "yağmur",
+    "all purpose": "genel amaçlı",
+}
+TYRES = (
+    ("front left", "sol ön"),
+    ("front right", "sağ ön"),
+    ("rear left", "sol arka"),
+    ("rear right", "sağ arka"),
+)
+
+
+def _tyres(frame: TelemetryFrame) -> Readings:
+    car = frame.car
+    found: list[Reading] = []
+    missing: list[str] = []
+    if car.tyre_compound is None:
+        missing.append("tyre_compound")
+    else:
+        name = car.tyre_compound
+        found.append(
+            _phrase(
+                "tyre_compound", (name, _COMPOUNDS_TR.get(name, name)), "Tyre compound fitted now"
+            )
+        )
+    if car.tread_at_last_pit_visit is None:
+        if not found:
+            return [], [*missing, "tyre_wear"]
+        # Known state, not a gap in the data: the compound answer stands on its own.
+        found.append(
+            _phrase(
+                "tyre_wear",
+                ("not measured before a pit visit", "pit ziyaretinden önce ölçülmüyor"),
+                "Tyre wear is unknown until the car has been to the pits",
+            )
+        )
+    else:
+        # The wording carries the age of the reading, so it can't be passed off as live.
+        tread = [round(value) for value in car.tread_at_last_pit_visit]
+        low = min(tread)
+        worst = TYRES[tread.index(low)] if max(tread) > low else ("all four", "dördü de")
+        found.append(
+            _phrase(
+                "most_worn_tyre",
+                (
+                    f"{worst[0]}, {low} percent left at your last pit visit",
+                    f"{worst[1]}, son pit ziyaretinde yüzde {low} kalmıştı",
+                ),
+                "Most worn tyre and its remaining tread; no newer measurement exists",
+            )
+        )
+        each = [
+            ", ".join(f"{name[tr]} {value}" for name, value in zip(TYRES, tread, strict=True))
+            for tr in (0, 1)
+        ]
+        found.append(
+            _phrase(
+                "tread_by_tyre",
+                (
+                    f"{each[0]} percent left at your last pit visit",
+                    f"son pit ziyaretinde yüzde olarak kalan: {each[1]}",
+                ),
+                "Remaining tread of every tyre, only for a question about a particular tyre",
+            )
+        )
+    return found, missing
+
+
 _CAR_AREAS: dict[str, Callable[[TelemetryFrame], Readings]] = {
     "damage": _damage,
     "engine": _engine,
+    "tyres": _tyres,
 }
 
 
@@ -103,7 +175,8 @@ def definitions() -> list[dict[str, Any]]:
         function_tool(
             "get_car_condition",
             "Read the state of the driver's OWN car. about=damage: whether repairs are needed "
-            "and, once in the pits, their time. about=engine: warning lights. It does not say "
+            "and, once in the pits, their time. about=engine: warning lights. about=tyres: "
+            "compound fitted and wear at the last pit visit; no live wear. It does not say "
             "which part is damaged or how the car will handle.",
             {"about": {"type": "string", "enum": list(_CAR_AREAS)}},
             ["about"],

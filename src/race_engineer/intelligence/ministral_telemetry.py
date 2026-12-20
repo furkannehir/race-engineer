@@ -464,7 +464,8 @@ class ReadOnlyRaceTools:
                 "opponent position/completed-lap count/signed gap. Select only requested signals. "
                 "Use opponent_position for a specific classified car, otherwise opponent selects "
                 "ahead/behind/leader. No speed/velocity, multi-lap pace trends, driver names, "
-                "weather or car controls. For damage use get_car_condition. "
+                "weather or car controls. "
+                "For damage, engine warnings or tyres use get_car_condition. "
                 "For fresh current position/gaps prefer their dedicated tools.",
                 {
                     "signals": {

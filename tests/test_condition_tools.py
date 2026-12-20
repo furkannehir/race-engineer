@@ -121,3 +121,56 @@ def test_car_condition_rejects_unknown_areas(arguments):
     app, _ = app_with()
     with pytest.raises(LocalIntelligenceError, match="dialogue_invalid_tool_arguments"):
         app._tools((call("get_car_condition", **arguments),))
+
+
+TYRES = call("get_car_condition", about="tyres")
+WORN = CarCondition(tyre_compound="hard", tread_at_last_pit_visit=(94.2, 96.1, 97.4, 98.0))
+
+
+def test_tyre_compound_uses_the_names_of_the_car():
+    names = ("Hard", "Wet")
+    assert normalized(tyre_compound=1, tyre_compound_names=names).car.tyre_compound == "wet"
+    assert normalized(
+        tyre_compound=0, tyre_compound_names=("AllPurpose",)
+    ).car.tyre_compound == "all purpose"
+    for index in (None, -1, 2):
+        assert normalized(tyre_compound=index, tyre_compound_names=names).car.tyre_compound is None
+
+
+def test_tread_is_the_most_worn_zone_and_full_tread_means_not_measured_yet():
+    tread = (0.97, 0.95, 0.96, 0.98, 0.97, 0.99, 1.0, 0.9999, 1.0, 0.99, 0.98, 0.99)
+    assert normalized(tyre_tread=tread).car.tread_at_last_pit_visit == pytest.approx(
+        (95, 97, 99.99, 98)
+    )
+    # Recorded: every zone reads exactly 1.0 until the first visit to the pits.
+    for unmeasured in ((1.0,) * 12, (), (0.9,) * 11, (-1.0,) * 12):
+        assert normalized(tyre_tread=unmeasured).car.tread_at_last_pit_visit is None
+
+
+def test_tyre_wear_always_says_it_dates_from_the_last_pit_visit():
+    assert claims(TYRES, car=WORN)[0] == {
+        "tyre_compound": "hard",
+        "most_worn_tyre": "front left, 94 percent left at your last pit visit",
+        "tread_by_tyre": "front left 94, front right 96, rear left 97, rear right 98 "
+        "percent left at your last pit visit",
+    }
+    assert plain(TYRES, "tr", car=WORN) == (
+        "Lastik, sert. En aşınmış, sol ön, son pit ziyaretinde yüzde 94 kalmıştı."
+    )
+    even = WORN.model_copy(update={"tread_at_last_pit_visit": (99.9, 100.0, 100.0, 100.0)})
+    assert claims(TYRES, car=even)[0]["most_worn_tyre"].startswith("all four, 100 percent")
+
+
+def test_wear_before_a_pit_visit_is_called_unmeasured_not_fresh_or_missing():
+    app, _ = app_with(
+        ChatReply(None, (TYRES,)), ChatReply("You're on {{tyre_compound}} tyres."),
+        car=CarCondition(tyre_compound="wet"),
+    )
+    answer = asyncio.run(app.respond(ask(app, "How are my tyres?")))
+    assert answer.text == "You're on wet tyres."
+    assert plain(TYRES, car=CarCondition(tyre_compound="wet")) == (
+        "Tyres, wet. Wear, not measured before a pit visit."
+    )
+    assert claims(TYRES)[1] == (
+        "tyre_compound:missing_current_value", "tyre_wear:missing_current_value",
+    )

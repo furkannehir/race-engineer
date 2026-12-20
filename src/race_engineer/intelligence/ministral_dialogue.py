@@ -91,7 +91,8 @@ use get_fuel_to_finish; report its estimate and reserve, never a guarantee.
 Timed-only races have no exact remaining lap count or supported fuel-to-finish model yet.
 Speed-history requests are also unsupported; do not substitute position changes,
 metre distances or another available history signal for them.
-Use get_car_condition for damage, repairs and engine warnings.
+Use get_car_condition for damage, repairs, engine warnings, tyre compound and tyre wear.
+Tyre wear is as old as the last pit visit; never call it current.
 Overall race quality, actual grid, driver names, weather and pit projections
 remain unsupported. Do not
 substitute another metric for missing information. No car-control actions exist.
@@ -119,7 +120,7 @@ Anlık hız telsizde sunulmaz. Tempo tur performansıdır, anlık hız değildir
 Yaklaşma araçları yalnızca nitel durumu bildirir; saniye/saniye söyleme.
 Sayısal fark değişimi turdan tura hesaplanmalıdır; bu hesap henüz mevcut değil.
 Çoklu tur veya rakip temposu/tur başına fark değişimi henüz yok.
-Hasar, tamir ve motor uyarıları için get_car_condition kullan.
+Hasar, tamir, motor uyarıları, lastik hamuru ve aşınması için get_car_condition kullan.
 Gerçek başlangıç sırası, isimler, hava ve pit stratejisi
 mevcut değil. Bunlar veya araç ayarını DEĞİŞTİRME isteği için report_unavailable_information.
 Hiçbir ayarı değiştiremezsin. Tek bir zaman farkı yaklaşma eğilimi değildir.

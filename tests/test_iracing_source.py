@@ -25,6 +25,10 @@ class FakeSdk:
             "PlayerCarIdx": 0,
             "Speed": 12.5,
             "DriverInfo": {
+                "DriverTires": [
+                    {"TireIndex": 1, "TireCompoundType": "Wet"},
+                    {"TireIndex": 0, "TireCompoundType": "Hard"},
+                ],
                 "Drivers": [
                     {
                         "CarIdx": 0,
@@ -73,6 +77,8 @@ def test_sdk_source_freezes_sample_and_discards_personal_metadata(
     assert sample.speed_mps == 12.5
     assert sample.session_type == "Race"
     assert sample.drivers[0].user_id == 99
+    assert sample.tyre_compound_names == ("Hard", "Wet")
+    assert sample.tyre_tread == ()  # Not offered by this fake car.
     assert "Must Not Be Retained" not in sample.model_dump_json()
     assert sdk.freeze_calls == sdk.unfreeze_calls == 1
     assert result.metrics.metadata_refreshed is True
