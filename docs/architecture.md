@@ -73,6 +73,18 @@ pit road, distance to the cars ahead and behind, opponent positions and complete
 same-lap race gaps from `CarIdxF2Time`. Opponent `gap_to_player_s` is signed: negative is
 ahead. It is set only when both cars are on the same lap in a race.
 
+The frame also holds grouped readings the driver can ask about. Each has a trap in how
+iRacing reports it:
+
+| Reading | Source | Trap |
+| --- | --- | --- |
+| Damage | `EngineWarnings` repair bits, the repair flag | `PitRepairLeft` and `PitOptRepairLeft` stay zero on track in a damaged car. They are used only as the time left in the pits |
+| Tyre wear | `LFwearL` and the other tread values | Updated only in the pits, and exactly full until the first visit. Replies always date the reading |
+| Tyre compound | `PlayerTireCompound` | An index into the car's own list in `DriverInfo` |
+| Track and weather | `TrackWetness`, `WeatherDeclaredWet`, `Precipitation`, temperatures | Wetness zero means unknown, not dry |
+| Incidents | Incident counts, `IncidentLimit` from the session info | The limit counts the team's points and can be "unlimited" |
+| Next stop | `PitSvFlags`, `PitSvFuel`, `PitSvTireCompound` | Cleared during a stop, so empty boxes on pit road mean unknown |
+
 A blue flag in a race needs a valid player position and an active opponent with more
 completed laps. Otherwise it fails closed. Outside races the raw blue bit is kept.
 
@@ -105,7 +117,9 @@ question:
 1. **Tool selection.** Ministral picks one read-only tool, or `reply_to_driver` for a social
    reply. Tools cover position and classification, gaps ahead and behind, relative pace and
    catch time, last and best lap times, race progress, fuel range, fuel to finish, history
-   queries and recall of earlier radio readings.
+   queries and recall of earlier radio readings. Readings that need no calculation are
+   grouped by topic (`intelligence/condition_tools.py`): car condition, track conditions,
+   incidents and the selected pit service.
 2. **Wording.** Python runs the tool against telemetry memory and returns facts. Ministral
    writes a short reply from them.
 
