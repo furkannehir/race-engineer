@@ -1,5 +1,5 @@
 {
-  "revision": "ministral-telemetry-development-v6",
+  "revision": "ministral-telemetry-development-v7",
   "fixture": "fixtures/synthetic/ministral-telemetry",
   "sequences": [
     {"id": "ready-readings", "language": "en", "turns": [
@@ -92,7 +92,20 @@
     {"id": "practice-gaps", "language": "en", "turns": [
       {"question": "Gap ahead", "update": {"session_type": "Practice", "on_track": {"ahead_s": 3.2, "behind_s": 12.6}}, "tool": "get_gap_ahead"},
       {"question": "Gap behind", "tool": "get_gap_behind"},
-      {"question": "Anyone close behind me?", "update": {"on_track": {"ahead_s": 3.4, "behind_s": "clear"}}, "tool": "get_gap_behind"}
+      {"question": "Anyone close behind me?", "update": {"on_track": {"ahead_s": 3.4, "behind_s": "clear"}}, "tool": "get_gap_behind"},
+      {"question": "Gap behind", "tool": "get_gap_behind"}
+    ]},
+    {"id": "fastest-lap", "language": "en", "turns": [
+      {"question": "What is the best lap of the session?", "update": {"session_type": "Practice", "last_lap_time_s": 94.1, "best_lap_time_s": 93.2, "fastest_lap": {"time_s": 92.4312, "by_player": false, "driver": "Alex Example"}}, "tool": "get_session_fastest_lap"},
+      {"question": "Who is the fastest?", "tool": "get_session_fastest_lap"},
+      {"question": "What's my best lap?", "tool": "get_best_lap_time"},
+      {"question": "Who has the fastest lap?", "update": {"fastest_lap": {"time_s": 91.9, "by_player": true, "driver": "Sam Example"}}, "tool": "get_session_fastest_lap"}
+    ]},
+    {"id": "practice-turkish", "language": "tr", "turns": [
+      {"question": "Seansın en iyi turu ne?", "update": {"session_type": "Practice", "last_lap_time_s": 94.1, "best_lap_time_s": 93.2, "on_track": {"ahead_s": 3.2, "behind_s": "clear"}, "fastest_lap": {"time_s": 92.4312, "by_player": false, "driver": "Alex Example"}}, "tool": "get_session_fastest_lap"},
+      {"question": "En hızlı kim?", "tool": "get_session_fastest_lap"},
+      {"question": "Öndekiyle fark?", "tool": "get_gap_ahead"},
+      {"question": "Arkayla fark?", "tool": "get_gap_behind"}
     ]},
     {"id": "car-condition-turkish", "language": "tr", "turns": [
       {"question": "Arabada hasar var mı?", "update": {"car": {"repairs": "optional", "engine_warnings": []}}, "tool": "get_car_condition"},

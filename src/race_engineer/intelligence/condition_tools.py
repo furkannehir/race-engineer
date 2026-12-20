@@ -341,6 +341,33 @@ def _next_stop(frame: TelemetryFrame, arguments: dict[str, Any]) -> Readings:
     return found, []
 
 
+def _fastest_lap(frame: TelemetryFrame, arguments: dict[str, Any]) -> Readings:
+    if arguments:
+        raise ValueError("get_session_fastest_lap takes no arguments")
+    fastest = frame.fastest_lap
+    if fastest is None:
+        return [], ["session_fastest_lap_s"]
+    if fastest == "none":
+        say = ("nobody has set a lap yet", "henüz kimse tur atmadı")
+        return [_phrase("no_fastest_lap", say, "No car has a lap time this session")], []
+    found = [
+        Reading(
+            "session_fastest_lap_s",
+            fastest.time_s,
+            "The fastest lap by ANY car this session; not necessarily the driver's own",
+            "s",
+        )
+    ]
+    if fastest.by_player:
+        say = ("that's you", "o sensin")
+    elif fastest.driver:
+        say = (fastest.driver, fastest.driver)
+    else:
+        return found, ["fastest_driver"]
+    found.append(_phrase("fastest_driver", say, "Who set that fastest lap"))
+    return found, []
+
+
 def _by_area(
     areas: dict[str, Callable[[TelemetryFrame], Readings]],
 ) -> Callable[[TelemetryFrame, dict[str, Any]], Readings]:
@@ -357,6 +384,7 @@ CONDITION_TOOLS: dict[str, Callable[[TelemetryFrame, dict[str, Any]], Readings]]
     "get_track_conditions": _by_area(_TRACK_AREAS),
     "get_incidents": _incidents,
     "read_selected_stop_service": _next_stop,
+    "get_session_fastest_lap": _fastest_lap,
 }
 
 
@@ -393,6 +421,14 @@ def definitions() -> list[dict[str, Any]]:
             "stop: fuel to add, tyre change, compound, fast repair. An instruction to add, "
             "change, set or remove something is report_unavailable_information instead. "
             "No advice on what to select or when to stop.",
+            {},
+            [],
+        ),
+        function_tool(
+            "get_session_fastest_lap",
+            "Read the fastest lap of the SESSION by any car and who set it: best lap of the "
+            "session, who is fastest or quickest. The driver's OWN best lap is "
+            "get_best_lap_time.",
             {},
             [],
         ),

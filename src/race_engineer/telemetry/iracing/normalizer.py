@@ -6,6 +6,7 @@ from typing import Literal
 
 from race_engineer.core.contracts import (
     CarCondition,
+    FastestLap,
     Incidents,
     NextStopService,
     OpponentState,
@@ -248,6 +249,28 @@ def _track_gaps(sample: IracingRawSample, player_idx: int) -> TrackGaps:
     )
 
 
+def _fastest_lap(
+    sample: IracingRawSample, player_idx: int
+) -> FastestLap | Literal["none"] | None:
+    cars = {driver.car_idx: driver for driver in sample.drivers}
+    if not sample.car_idx_best_lap_s or player_idx not in cars:
+        return None
+    laps = [
+        (time_s, car_idx)
+        for car_idx, time_s in enumerate(sample.car_idx_best_lap_s)
+        if math.isfinite(time_s)
+        and time_s > 0
+        and car_idx in cars
+        and not cars[car_idx].is_pace_car
+    ]
+    if not laps:
+        return "none"
+    time_s, car_idx = min(laps)
+    return FastestLap(
+        time_s=time_s, by_player=car_idx == player_idx, driver=cars[car_idx].name
+    )
+
+
 def _opponents(sample: IracingRawSample, player_idx: int) -> tuple[OpponentState, ...]:
     drivers = {driver.car_idx: driver for driver in sample.drivers}
     opponents: list[OpponentState] = []
@@ -422,6 +445,7 @@ def normalize_sample(sample: IracingRawSample) -> TelemetryFrame | None:
         track=_track_conditions(sample),
         next_stop=_next_stop(sample),
         on_track=_track_gaps(sample, player_idx),
+        fastest_lap=_fastest_lap(sample, player_idx),
         incidents=Incidents(
             driver=_valid_count(sample.driver_incidents),
             team=_valid_count(sample.team_incidents),

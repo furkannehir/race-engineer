@@ -10,6 +10,7 @@ from pathlib import Path
 from race_engineer.conversation.runtime import ConversationServer
 from race_engineer.core.contracts import (
     CarCondition,
+    FastestLap,
     Incidents,
     NextStopService,
     TrackConditions,
@@ -82,6 +83,8 @@ def advance(memory, update, *, builder=None):
     ):
         if name in update:
             frame_changes[name] = model.model_validate(update[name])
+    if "fastest_lap" in update:
+        frame_changes["fastest_lap"] = FastestLap.model_validate(update["fastest_lap"])
     if "flags" in update:
         frame_changes["flags"] = tuple(RaceFlag(value) for value in update["flags"])
     if "session_phase" in update:

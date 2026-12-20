@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from race_engineer.telemetry.iracing.source import PyIrSdkSource, _incident_limit
+from race_engineer.telemetry.iracing.source import PyIrSdkSource, _incident_limit, _spoken_name
 
 
 class FakeSdk:
@@ -66,7 +66,7 @@ class FakeSdk:
         self.shutdown_calls += 1
 
 
-def test_sdk_source_freezes_sample_and_discards_personal_metadata(
+def test_sdk_source_freezes_sample_and_never_writes_out_personal_metadata(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     sdk = FakeSdk()
@@ -90,7 +90,9 @@ def test_sdk_source_freezes_sample_and_discards_personal_metadata(
     assert sample.car_idx_on_pit_road == (False,)
     assert sample.car_idx_surface == ()  # Not offered by this fake car.
     assert sample.tyre_tread == ()  # Not offered by this fake car.
-    assert "Must Not Be Retained" not in sample.model_dump_json()
+    # The name is there for the spoken answer, and goes into no recording or log.
+    assert sample.drivers[0].name == "Must Not Be Retained"
+    assert "Retained" not in sample.model_dump_json() + repr(sample)
     assert sdk.freeze_calls == sdk.unfreeze_calls == 1
     assert result.metrics.metadata_refreshed is True
     assert result.metrics.total_ms >= 0
@@ -121,3 +123,13 @@ def test_sdk_source_unfreezes_buffer_when_read_fails(monkeypatch: pytest.MonkeyP
 def test_incident_limit_keeps_unlimited_apart_from_unknown(value: object, expected: object) -> None:
     assert _incident_limit({"WeekendOptions": {"IncidentLimit": value}}) == expected
     assert _incident_limit({}) is None
+
+
+@pytest.mark.parametrize("value,expected", [
+    ("John Smith4", "John Smith"),
+    ("Zoë  O'Neil-Çelik Jr.", "Zoë O'Neil-Çelik Jr."),
+    ('Ann "{{gap}}" <b>', "Ann gap b"),
+    ("42", None), ("", None), (None, None),
+])
+def test_driver_names_are_cleaned_for_speech(value: object, expected: object) -> None:
+    assert _spoken_name(value) == expected

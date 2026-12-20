@@ -9,13 +9,16 @@ from test_ministral_telemetry import ask, setup
 
 from race_engineer.core.contracts import (
     CarCondition,
+    FastestLap,
     Incidents,
     NextStopService,
     TrackConditions,
     TrackGaps,
+    canonical_json,
 )
 from race_engineer.intelligence.fact_fallback import fallback_speech, radio_facts
 from race_engineer.intelligence.local_model import LocalIntelligenceError
+from race_engineer.intelligence.ministral_telemetry import bind_extended
 from race_engineer.telemetry.iracing import normalize_sample
 from race_engineer.telemetry.iracing.raw import IracingDriverMetadata, load_raw_samples
 from scripts.lfm3_dialogue import ChatReply
@@ -443,3 +446,73 @@ def test_a_clear_road_is_an_answer_and_an_unknown_gap_is_not():
     app, _ = app_with(session_type="Practice")
     _, evidence, unknowns = app._tools((GAP_AHEAD,))
     assert not evidence and unknowns == ("gap_ahead:missing_current_value",)
+
+
+FASTEST = call("get_session_fastest_lap")
+RIVAL = FastestLap(time_s=92.4312, by_player=False, driver="Max Ten Brink")
+
+
+def fastest(*laps, **changes):
+    names = ("Me Myself", "Max Ten Brink", None, "Pace Car")
+    return normalized(
+        player_car_idx=0, car_idx_best_lap_s=laps,
+        drivers=tuple(
+            IracingDriverMetadata(car_idx=i, name=name, is_pace_car=name == "Pace Car")
+            for i, name in enumerate(names)
+        ), **changes,
+    )
+
+
+def test_the_fastest_lap_is_the_best_by_any_driver():
+    assert fastest(93.0, 92.4312, 94.0, 80.0).fastest_lap == RIVAL
+    assert fastest(91.0, 92.4312).fastest_lap.by_player
+    assert fastest(-1.0, 0.0, -1.0).fastest_lap == "none"
+    assert fastest().fastest_lap is None
+
+
+def test_the_fastest_drivers_name_is_never_written_to_a_recording():
+    frame = fastest(93.0, 92.4312)
+    assert frame.fastest_lap.driver == "Max Ten Brink"
+    assert "Brink" not in canonical_json(frame) + repr(frame)
+
+
+def test_fastest_lap_answer_gives_the_lap_and_the_driver():
+    app, model = app_with(
+        ChatReply(None, (FASTEST,)), fastest_lap=RIVAL,
+    )
+    answer = asyncio.run(app.respond(ask(app, "Who is the fastest?")))
+    assert answer.text == "Fastest lap, one thirty two point four. Fastest driver, Max Ten Brink."
+    assert len(model.requests) == 1
+    mine = FastestLap(time_s=92.4, by_player=True, driver="Me Myself")
+    assert claims(FASTEST, fastest_lap=mine)[0]["fastest_driver"] == "that's you"
+    assert plain(FASTEST, "tr", fastest_lap=mine).endswith("En hızlı sürücü, o sensin.")
+
+
+def test_a_repeated_fastest_lap_keeps_its_driver():
+    app, model = app_with(
+        ChatReply(None, (FASTEST,)), ChatReply(None, (call("recall_radio_reading"),)),
+        ChatReply(None, (GAP_AHEAD,)), ChatReply("{{gap}} seconds."), fastest_lap=RIVAL,
+    )
+    asyncio.run(app.respond(ask(app, "Who is the fastest?")))
+    assert asyncio.run(app.respond(ask(app, "Say again?"))).text == (
+        "Last call was: Fastest lap, one thirty two point four. Fastest driver, Max Ten Brink."
+    )
+    assert len(model.requests) == 2
+    # The next question gets its own answer, not the fastest lap again.
+    assert "seconds" in asyncio.run(app.respond(ask(app, "Gap ahead"))).text
+
+
+def test_a_typed_driver_name_cannot_stand_in_for_the_reading():
+    app, _ = app_with(fastest_lap=RIVAL)
+    _, evidence, _ = app._tools((FASTEST,))
+    with pytest.raises(LocalIntelligenceError, match="dialogue_state_reference_required"):
+        bind_extended("Lewis Hamilton, {{session_fastest_lap_s}}.", evidence)
+
+
+def test_no_lap_yet_and_an_unknown_fastest_lap_are_different_answers():
+    assert plain(FASTEST, fastest_lap="none") == "Fastest lap, nobody has set a lap yet."
+    assert claims(FASTEST) == ({}, ("session_fastest_lap_s:missing_current_value",))
+    nameless = RIVAL.model_copy(update={"driver": None})
+    values, unknowns = claims(FASTEST, fastest_lap=nameless)
+    assert set(values) == {"session_fastest_lap_s"}
+    assert unknowns == ("fastest_driver:missing_current_value",)

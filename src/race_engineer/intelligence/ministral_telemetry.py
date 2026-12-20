@@ -38,7 +38,7 @@ from race_engineer.intelligence.native_model import NativeToolCall, function_too
 from race_engineer.intelligence.telemetry_memory import BoundedTelemetryMemory
 from race_engineer.language.lap_times import format_lap_time, round_for_radio
 
-LAP_TIME_METRICS = {"last_lap_time_s", "best_lap_time_s"}
+LAP_TIME_METRICS = {"last_lap_time_s", "best_lap_time_s", "session_fastest_lap_s"}
 
 CAPABILITY_TOOLS = {
     "get_race_classification": "current_classification",
@@ -447,6 +447,11 @@ class ReadOnlyRaceTools:
                         )
                         + " Also returns supporting current ranks. Use the returned Yes/No fact."
                     )
+            if name == "get_best_lap_time":
+                description = (
+                    "Read the time of the DRIVER'S OWN best lap: 'my best lap'. Not the best "
+                    "lap of the session, which is get_session_fastest_lap."
+                )
             if capability == "fuel_range":
                 description += " Also returns current fuel and observed consumption when available."
             if capability.startswith("relative_pace_"):
@@ -969,6 +974,10 @@ def bind_extended(speech: str, evidence: Evidence) -> str:
     for state, amount in (("direction", "positions_changed"), ("state", "gap_change_rate")):
         if amount in used and state in allowed and state not in used:
             raise LocalIntelligenceError("dialogue_state_reference_required")
+    # The fastest lap is always given with its driver, so a typed name can't stand in for it.
+    pair = {"session_fastest_lap_s", "fastest_driver"}
+    if pair <= allowed and not pair <= used:
+        raise LocalIntelligenceError("dialogue_state_reference_required")
     return speech
 
 

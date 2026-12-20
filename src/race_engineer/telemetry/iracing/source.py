@@ -1,6 +1,7 @@
 """Thin pyirsdk wrapper that owns shared-memory access and session-metadata filtering."""
 
 import importlib
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -21,6 +22,7 @@ SELECTED_VARIABLES = (
     "AirTemp",
     "CarDistAhead",
     "CarDistBehind",
+    "CarIdxBestLapTime",
     "CarIdxEstTime",
     "CarIdxF2Time",
     "CarIdxLapCompleted",
@@ -132,6 +134,14 @@ def _bool_tuple(value: object) -> tuple[bool, ...]:
     return tuple(bool(item) for item in value)
 
 
+def _spoken_name(value: object) -> str | None:
+    """A name fit to be read out: iRacing numbers repeated names ("John Smith4")."""
+    if not isinstance(value, str):
+        return None
+    words = re.sub(r"[^\w\s.'-]|[\d_]", "", value).split()
+    return " ".join(words)[:60].strip() or None
+
+
 def _tyre_compound_names(driver_info: object) -> tuple[str, ...]:
     """Each car lists its own compounds; the telemetry gives only an index into them."""
     tyres = driver_info.get("DriverTires") if isinstance(driver_info, Mapping) else None
@@ -212,6 +222,7 @@ class PyIrSdkSource:
                             car_idx=car_idx,
                             user_id=user_id if user_id is not None and user_id >= 0 else None,
                             is_pace_car=bool(raw_driver.get("CarIsPaceCar", 0)),
+                            name=_spoken_name(raw_driver.get("UserName")),
                             class_lap_s=lap if lap is not None and lap > 0 else None,
                         )
                     )
@@ -306,6 +317,7 @@ class PyIrSdkSource:
             car_idx_laps_completed=_int_tuple(values["CarIdxLapCompleted"]),
             car_idx_f2_time_s=_float_tuple(values["CarIdxF2Time"]),
             car_idx_lap_fraction=_float_tuple(values["CarIdxLapDistPct"]),
+            car_idx_best_lap_s=_float_tuple(values["CarIdxBestLapTime"]),
             car_idx_est_time_s=_float_tuple(values["CarIdxEstTime"]),
             car_idx_surface=_int_tuple(values["CarIdxTrackSurface"]),
             car_idx_on_pit_road=_bool_tuple(values["CarIdxOnPitRoad"]),

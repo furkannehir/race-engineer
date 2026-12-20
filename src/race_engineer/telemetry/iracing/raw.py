@@ -12,6 +12,8 @@ class IracingDriverMetadata(ContractModel):
     car_idx: int = Field(ge=0)
     user_id: int | None = Field(default=None, ge=0)
     is_pace_car: bool = False
+    # Kept in memory for the spoken answer, never written out with a sample.
+    name: str | None = Field(default=None, exclude=True, repr=False)
     class_lap_s: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
 
@@ -63,6 +65,7 @@ class IracingRawSample(ContractModel):
     car_idx_laps_completed: tuple[int, ...] = ()
     car_idx_f2_time_s: tuple[float, ...] = ()
     car_idx_lap_fraction: tuple[float, ...] = ()
+    car_idx_best_lap_s: tuple[float, ...] = ()
     car_idx_est_time_s: tuple[float, ...] = ()
     car_idx_surface: tuple[int, ...] = ()
     car_idx_on_pit_road: tuple[bool, ...] = ()

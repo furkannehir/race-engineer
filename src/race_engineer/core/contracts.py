@@ -133,6 +133,15 @@ class TrackGaps(ContractModel):
     behind_s: Annotated[float, Field(ge=0, allow_inf_nan=False)] | Literal["clear"] | None = None
 
 
+class FastestLap(ContractModel):
+    """The best lap anyone has set this session."""
+
+    time_s: Annotated[float, Field(gt=0, allow_inf_nan=False)]
+    by_player: bool
+    # Only for the spoken answer: never part of a recording, fixture or log line.
+    driver: str | None = Field(default=None, exclude=True, repr=False)
+
+
 class TelemetryFrame(ContractModel):
     schema_version: Literal["telemetry-frame.v1"] = "telemetry-frame.v1"
     source: str = Field(min_length=1)
@@ -152,6 +161,8 @@ class TelemetryFrame(ContractModel):
     incidents: Incidents = Incidents()
     next_stop: NextStopService | None = None
     on_track: TrackGaps = TrackGaps()
+    # "none" means nobody has set a lap yet; None means the simulator did not say.
+    fastest_lap: FastestLap | Literal["none"] | None = None
     opponents: tuple[OpponentState, ...] = ()
     flags: tuple[RaceFlag, ...] = ()
     capabilities: tuple[str, ...] = ()

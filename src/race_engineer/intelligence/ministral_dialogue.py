@@ -26,6 +26,7 @@ from race_engineer.intelligence.fact_fallback import fallback_speech, radio_fact
 from race_engineer.intelligence.local_model import LocalIntelligenceError
 from race_engineer.intelligence.ministral_telemetry import (
     CAPABILITY_TOOLS,
+    LAP_TIME_METRICS,
     SIGNALS,
     ReadOnlyRaceTools,
     bind_extended,
@@ -71,7 +72,8 @@ The user drives the car; you are on their radio. Choose one operation for each m
 
 Available facts include position, same-lap gaps, classification/first-last checks,
 fuel/observed consumption/range, lap NUMBER, pit state, flags/session phase,
-last completed lap TIME, session best, last-versus-best difference, completed laps,
+last completed lap TIME, the driver's own best lap, the fastest lap of the session and
+who set it, last-versus-best difference, completed laps,
 race lap limit, remaining race laps/time and conservative fuel-to-finish estimates,
 metre distances, stint/battle context, recent position changes, relative gap trends
 and constant-trend catch estimates when their inputs/history exist. Generic tools
@@ -103,7 +105,9 @@ temperatures. It is the weather now; forecasts are unsupported.
 Use get_incidents for incident points and the incident limit.
 Use read_selected_stop_service for the fuel, tyres and repair selected for the next stop.
 It reads the selection; a request to CHANGE it stays unsupported.
-Overall race quality, actual grid, driver names and pit projections
+Use get_session_fastest_lap for the best lap of the session and who is fastest;
+get_best_lap_time is only the driver's own best.
+Overall race quality, actual grid, names of other drivers and pit projections
 remain unsupported. Do not
 substitute another metric for missing information. No car-control actions exist.
 Only reading tools provide numerical facts. Never put old measurements into a
@@ -120,9 +124,10 @@ Mesaj ayrıca bilgi soruyorsa ilgili ölçümü al. Önceki çağrıyı açıkla
 recall_radio_reading kullan; yeni bilgi için her seferinde güncel aracı çağır.
 Mevcut bilgiler: sıra, farklar, ilk/son sıra kontrolü, yakıt, tüketim, yakıt menzili,
 tur SAYISI, pit durumu, bayraklar, seans evresi ve sınırlı telemetri geçmişi.
-Son tur süresi, seans en iyi turu ve aralarındaki fark için ayrı araçlar var.
+Son tur süresi, sürücünün kendi en iyi turu ve aralarındaki fark için ayrı araçlar var.
 get_race_progress kalan YARIŞ turunu/zamanını; get_fuel_range YAKIT menzilini verir.
 Yakıt sonrası 'yeter mi?' için get_fuel_to_finish kullan; rezervli tahmindir, garanti değildir.
+Öndeki veya arkadaki araçla fark için her seferinde get_gap_ahead/get_gap_behind kullan.
 Hedef belirsizse reply_to_driver ile kısa bir açıklama sorusu sor.
 read_current_telemetry ham değerleri okur. Yakıt menzili, son sıra değişimi,
 yaklaşma eğilimi ve sabit hızla yakalama tahmininin ayrı hesap araçları vardır.
@@ -134,7 +139,8 @@ Hasar, tamir, motor uyarıları, lastik hamuru ve aşınması için get_car_cond
 Pist ıslaklığı, yağmur, yağmur lastiği izni ve sıcaklıklar için get_track_conditions kullan.
 Olay puanı ve sınırı için get_incidents kullan.
 Bir sonraki pit için SEÇİLİ yakıt ve lastikleri read_selected_stop_service okur; değiştiremez.
-Gerçek başlangıç sırası, isimler, hava tahmini ve pit stratejisi
+Seansın en hızlı turu ve en hızlı sürücü için get_session_fastest_lap kullan.
+Gerçek başlangıç sırası, diğer sürücülerin isimleri, hava tahmini ve pit stratejisi
 mevcut değil. Bunlar veya araç ayarını DEĞİŞTİRME isteği için report_unavailable_information.
 Hiçbir ayarı değiştiremezsin. Tek bir zaman farkı yaklaşma eğilimi değildir.
 Birinci/sonuncu sorularında check_if_driver_is_first/last kullan; evet/hayır sonucunu koru.
@@ -179,8 +185,9 @@ for _tool in MINISTRAL_TOOLS:
     if _tool["function"]["name"] == "report_unavailable_information":
         _tool["function"]["description"] = (
             "State that requested information is unsupported: overall race quality, actual "
-            "starting grid, driver names, multi-lap/opponent pace, numerical gap gain/loss "
-            "per lap, speed/velocity, weather forecast, pit strategy or diagnosis. "
+            "starting grid, names of drivers other than the fastest, multi-lap/opponent pace, "
+            "numerical gap gain/loss per lap, speed/velocity, weather forecast, pit strategy or "
+            "diagnosis. "
             "Mechanical symptoms other than damage need this limitation even without a question "
             "mark. "
             "Never claim to change tyres or cockpit settings: no action tool exists. "
@@ -328,6 +335,13 @@ class MinistralDialogue(NativeToolDialogue):
             return "Unavailable."  # Grounder supplies the language-specific limitation.
         if self.read_tools.is_tool(selected[0].name) and not self._last_read[0]:
             return "Unavailable."
+        if any(item.metric == "session_fastest_lap_s" for item in self._last_read[0]):
+            # Always the lap and its driver: the model drops one or credits the wrong car.
+            facts = self.fact_fallback(self._last_read[0], self.read_tools.language)
+            if facts and self._is_recall:
+                turkish = self.read_tools.language == "tr"
+                return ("Önceki çağrımda: " if turkish else "Last call was: ") + facts
+            return facts
         return None
 
     def fact_fallback(self, evidence: Evidence, language: str) -> str | None:
@@ -416,6 +430,7 @@ class MinistralDialogue(NativeToolDialogue):
         if len(calls) != 1:
             raise LocalIntelligenceError("dialogue_invalid_tool_batch")
         self._is_recall = calls[0].name == "recall_radio_reading"
+        self._last_read = ((), ())
         if self.read_tools.is_tool(calls[0].name):
             results, evidence, unknowns = self.read_tools.execute(calls[0])
             self._last_read = (evidence, unknowns)
@@ -463,6 +478,7 @@ class MinistralDialogue(NativeToolDialogue):
                 )
                 for item in self._delivered_extended[key]
             )
+            self._last_read = (evidence, ())
             return reading_message(calls[0], evidence, (), self.read_tools.meanings), evidence, ()
         item = self._delivered.get(key or "")
         if item is None:
@@ -682,7 +698,7 @@ class MinistralDialogue(NativeToolDialogue):
         unit_text = answer.text
         assert unit_text is not None
         if evidence and all(
-            item.metric in {"last_lap_time_s", "best_lap_time_s"} for item in evidence
+            item.metric in LAP_TIME_METRICS for item in evidence
         ):
             # A reported lap duration is legitimately seconds per lap. This
             # exception never applies to gap movement or last-versus-best deltas.
