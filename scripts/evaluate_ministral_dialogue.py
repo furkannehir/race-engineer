@@ -8,7 +8,7 @@ from datetime import timedelta
 from pathlib import Path
 
 from race_engineer.conversation.runtime import ConversationServer
-from race_engineer.core.contracts import CarCondition
+from race_engineer.core.contracts import CarCondition, TrackConditions
 from race_engineer.core.enums import RaceFlag, SessionPhase
 from race_engineer.evaluation.system import file_sha256
 from race_engineer.fixtures import load_fixture
@@ -70,7 +70,7 @@ def advance(memory, update, *, builder=None):
                  "session_time_remaining_s", "session_time_total_s"):
         if name in update:
             frame_changes[name] = update[name]
-    for name, model in (("car", CarCondition),):
+    for name, model in (("car", CarCondition), ("track", TrackConditions)):
         if name in update:
             frame_changes[name] = model.model_validate(update[name])
     if "flags" in update:

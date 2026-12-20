@@ -7,7 +7,7 @@ import pytest
 from test_lfm3_dialogue import call
 from test_ministral_telemetry import ask, setup
 
-from race_engineer.core.contracts import CarCondition
+from race_engineer.core.contracts import CarCondition, TrackConditions
 from race_engineer.intelligence.fact_fallback import fallback_speech, radio_facts
 from race_engineer.intelligence.local_model import LocalIntelligenceError
 from race_engineer.telemetry.iracing import normalize_sample
@@ -174,3 +174,65 @@ def test_wear_before_a_pit_visit_is_called_unmeasured_not_fresh_or_missing():
     assert claims(TYRES)[1] == (
         "tyre_compound:missing_current_value", "tyre_wear:missing_current_value",
     )
+
+
+SURFACE = call("get_track_conditions", about="surface")
+TEMPERATURE = call("get_track_conditions", about="temperature")
+
+
+def test_track_fields_are_normalized_and_the_simulators_unknown_stays_unknown():
+    wet = normalized(
+        track_wetness=5, declared_wet=True, precipitation=0.02, track_temp_c=-1.5, air_temp_c=24.2,
+    ).track
+    assert wet == TrackConditions(
+        wetness="moderately wet", wet_tyres_allowed=True, raining=True,
+        track_temp_c=-1.5, air_temp_c=24.2,
+    )
+    assert normalized(track_wetness=1, precipitation=0.0).track.raining is False
+    for level in (None, 0, 8, -1):
+        assert normalized(track_wetness=level).track.wetness is None
+
+
+def test_wet_tyre_question_is_answered_from_the_track_not_the_flags():
+    # 2026-12-06 practice: "No active flags, so no wet tires."
+    app, _ = app_with(
+        ChatReply(None, (SURFACE,)),
+        ChatReply("Track is {{track_wetness}}, wet tyres are {{wet_tyres}}."),
+        track=TrackConditions(wetness="dry", wet_tyres_allowed=False, raining=False),
+    )
+    answer = asyncio.run(app.respond(ask(app, "Do I need wet tyres?")))
+    assert answer.text == "Track is dry, wet tyres are not allowed."
+
+
+def test_surface_and_temperature_readings_stay_on_their_topic_in_both_languages():
+    track = TrackConditions(
+        wetness="lightly wet", wet_tyres_allowed=True, raining=True,
+        track_temp_c=31.6, air_temp_c=24.2,
+    )
+    assert plain(SURFACE, track=track) == "Track, lightly wet. Wet tyres, allowed."
+    assert plain(SURFACE, "tr", track=track) == "Pist, hafif ıslak. Yağmur lastiği, serbest."
+    assert plain(TEMPERATURE, track=track) == (
+        "Track temperature, 32 degrees. Air temperature, 24 degrees."
+    )
+    assert plain(TEMPERATURE, "tr", track=track) == (
+        "Pist sıcaklığı, 32 derece. Hava sıcaklığı, 24 derece."
+    )
+
+
+@pytest.mark.parametrize("speech", ["Track's at 32 degrees.", "Track's at 32°C."])
+def test_a_typed_temperature_is_checked_like_any_other_number(speech):
+    track = TrackConditions(track_temp_c=31.6, air_temp_c=24.2)
+    app, _ = app_with(ChatReply(None, (TEMPERATURE,)), ChatReply(speech), track=track)
+    answer = asyncio.run(app.respond(ask(app, "Track temperature?")))
+    assert answer.text == "Track's at 32 degrees."
+    app, _ = app_with(
+        ChatReply(None, (TEMPERATURE,)), ChatReply("It's 40 degrees."),
+        ChatReply("It's 40 degrees."), track=track,
+    )
+    answer = asyncio.run(app.respond(ask(app, "Track temperature?")))
+    assert answer.text == "Track temperature, 32 degrees. Air temperature, 24 degrees."
+
+
+def test_unreported_weather_is_unavailable_and_never_dry():
+    assert claims(SURFACE)[0] == {} and len(claims(SURFACE)[1]) == 2
+    assert claims(TEMPERATURE)[0] == {} and len(claims(TEMPERATURE)[1]) == 2

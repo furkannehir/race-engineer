@@ -45,6 +45,11 @@ class IracingRawSample(ContractModel):
     tyre_compound: int | None = None
     tyre_compound_names: tuple[str, ...] = ()
     tyre_tread: tuple[float, ...] = ()
+    track_wetness: int | None = None
+    declared_wet: bool | None = None
+    precipitation: float | None = Field(default=None, allow_inf_nan=False)
+    track_temp_c: float | None = Field(default=None, allow_inf_nan=False)
+    air_temp_c: float | None = Field(default=None, allow_inf_nan=False)
     car_ahead_distance_m: float | None = Field(default=None, allow_inf_nan=False)
     car_behind_distance_m: float | None = Field(default=None, allow_inf_nan=False)
     car_idx_positions: tuple[int, ...] = ()

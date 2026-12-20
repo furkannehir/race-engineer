@@ -18,6 +18,7 @@ TREAD_VARIABLES = tuple(
 )
 
 SELECTED_VARIABLES = (
+    "AirTemp",
     "CarDistAhead",
     "CarDistBehind",
     "CarIdxF2Time",
@@ -36,6 +37,7 @@ SELECTED_VARIABLES = (
     "PlayerCarIdx",
     "PlayerCarPosition",
     "PlayerTireCompound",
+    "Precipitation",
     "SessionFlags",
     "SessionNum",
     "SessionState",
@@ -47,6 +49,9 @@ SELECTED_VARIABLES = (
     "SessionTimeTotal",
     "SessionUniqueID",
     "Speed",
+    "TrackTempCrew",
+    "TrackWetness",
+    "WeatherDeclaredWet",
     *TREAD_VARIABLES,
 )
 
@@ -256,6 +261,11 @@ class PyIrSdkSource:
                 for name in TREAD_VARIABLES
                 if (value := _optional_float(values[name])) is not None
             ),
+            track_wetness=_optional_int(values["TrackWetness"]),
+            declared_wet=_optional_bool(values["WeatherDeclaredWet"]),
+            precipitation=_optional_float(values["Precipitation"]),
+            track_temp_c=_optional_float(values["TrackTempCrew"]),
+            air_temp_c=_optional_float(values["AirTemp"]),
             car_ahead_distance_m=_optional_float(values["CarDistAhead"]),
             car_behind_distance_m=_optional_float(values["CarDistBehind"]),
             car_idx_positions=_int_tuple(values["CarIdxPosition"]),

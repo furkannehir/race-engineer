@@ -70,9 +70,16 @@
       {"question": "How worn are my tyres?", "update": {"car": {"tyre_compound": "hard", "tread_at_last_pit_visit": [94, 96, 97, 98]}}, "tool": "get_car_condition"},
       {"question": "How's the rear left tyre?", "update": {"car": {"tyre_compound": "hard", "tread_at_last_pit_visit": [94, 96, 97, 98]}}, "tool": "get_car_condition"}
     ]},
+    {"id": "track-conditions", "language": "en", "turns": [
+      {"question": "Is the track wet?", "update": {"track": {"wetness": "dry", "wet_tyres_allowed": false, "raining": false}}, "tool": "get_track_conditions"},
+      {"question": "Do we need wet tyres?", "update": {"track": {"wetness": "moderately wet", "wet_tyres_allowed": true, "raining": true}}, "tool": "get_track_conditions"},
+      {"question": "What's the track temperature?", "update": {"track": {"track_temp_c": 31.6, "air_temp_c": 24.2}}, "tool": "get_track_conditions"},
+      {"question": "Will it rain later?", "unavailable": true}
+    ]},
     {"id": "car-condition-turkish", "language": "tr", "turns": [
       {"question": "Arabada hasar var mı?", "update": {"car": {"repairs": "optional", "engine_warnings": []}}, "tool": "get_car_condition"},
-      {"question": "Lastikler ne durumda?", "update": {"car": {"tyre_compound": "wet", "tread_at_last_pit_visit": [94, 96, 97, 98]}}, "tool": "get_car_condition"}
+      {"question": "Lastikler ne durumda?", "update": {"car": {"tyre_compound": "wet", "tread_at_last_pit_visit": [94, 96, 97, 98]}}, "tool": "get_car_condition"},
+      {"question": "Pist ıslak mı?", "update": {"track": {"wetness": "lightly wet", "wet_tyres_allowed": true, "raining": false}}, "tool": "get_track_conditions"}
     ]},
     {"id": "turkish-readings-experimental", "language": "tr", "turns": [
       {"question": "Orada mısın?", "tool": "reply_to_driver"},

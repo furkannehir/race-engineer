@@ -159,14 +159,86 @@ _CAR_AREAS: dict[str, Callable[[TelemetryFrame], Readings]] = {
 }
 
 
-def _car(frame: TelemetryFrame, arguments: dict[str, Any]) -> Readings:
-    if set(arguments) != {"about"} or arguments["about"] not in _CAR_AREAS:
-        raise ValueError("get_car_condition needs one known area")
-    return _CAR_AREAS[arguments["about"]](frame)
+_WETNESS_TR = {
+    "dry": "kuru",
+    "mostly dry": "büyük ölçüde kuru",
+    "very lightly wet": "çok hafif ıslak",
+    "lightly wet": "hafif ıslak",
+    "moderately wet": "orta derecede ıslak",
+    "very wet": "çok ıslak",
+    "extremely wet": "aşırı ıslak",
+}
+
+
+def _surface(frame: TelemetryFrame) -> Readings:
+    track = frame.track
+    found: list[Reading] = []
+    missing: list[str] = []
+    if track.wetness is None:
+        missing.append("track_wetness")
+    else:
+        found.append(
+            _phrase(
+                "track_wetness",
+                (track.wetness, _WETNESS_TR[track.wetness]),
+                "How wet the track is on average, not corner by corner",
+            )
+        )
+    if track.wet_tyres_allowed is None:
+        missing.append("wet_tyres")
+    else:
+        found.append(
+            _phrase(
+                "wet_tyres",
+                ("allowed", "serbest") if track.wet_tyres_allowed else ("not allowed", "yasak"),
+                "Whether race control allows wet tyres now; not advice to fit them",
+            )
+        )
+    if track.raining is not None:
+        found.append(
+            _phrase(
+                "rain",
+                ("raining", "yağıyor") if track.raining else ("no rain", "yağmur yok"),
+                "Rain at the start line now; not a forecast",
+            )
+        )
+    return found, missing
+
+
+def _temperature(frame: TelemetryFrame) -> Readings:
+    found: list[Reading] = []
+    missing: list[str] = []
+    for metric, value, meaning in (
+        ("track_temp", frame.track.track_temp_c, "Track surface temperature in Celsius"),
+        ("air_temp", frame.track.air_temp_c, "Air temperature in Celsius"),
+    ):
+        if value is None:
+            missing.append(metric)
+        else:
+            found.append(Reading(metric, round(value), meaning, "degrees"))
+    return found, missing
+
+
+_TRACK_AREAS: dict[str, Callable[[TelemetryFrame], Readings]] = {
+    "surface": _surface,
+    "temperature": _temperature,
+}
+
+
+def _by_area(
+    areas: dict[str, Callable[[TelemetryFrame], Readings]],
+) -> Callable[[TelemetryFrame, dict[str, Any]], Readings]:
+    def read(frame: TelemetryFrame, arguments: dict[str, Any]) -> Readings:
+        if set(arguments) != {"about"} or arguments["about"] not in areas:
+            raise ValueError("the reading needs one known area")
+        return areas[arguments["about"]](frame)
+
+    return read
 
 
 CONDITION_TOOLS: dict[str, Callable[[TelemetryFrame, dict[str, Any]], Readings]] = {
-    "get_car_condition": _car,
+    "get_car_condition": _by_area(_CAR_AREAS),
+    "get_track_conditions": _by_area(_TRACK_AREAS),
 }
 
 
@@ -179,6 +251,13 @@ def definitions() -> list[dict[str, Any]]:
             "compound fitted and wear at the last pit visit; no live wear. It does not say "
             "which part is damaged or how the car will handle.",
             {"about": {"type": "string", "enum": list(_CAR_AREAS)}},
+            ["about"],
+        ),
+        function_tool(
+            "get_track_conditions",
+            "Read the track and weather NOW. about=surface: dry or wet, rain, and whether wet "
+            "tyres are allowed. about=temperature: track and air. No forecast and no tyre advice.",
+            {"about": {"type": "string", "enum": list(_TRACK_AREAS)}},
             ["about"],
         ),
     ]

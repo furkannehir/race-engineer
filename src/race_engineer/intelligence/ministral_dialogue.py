@@ -93,7 +93,9 @@ Speed-history requests are also unsupported; do not substitute position changes,
 metre distances or another available history signal for them.
 Use get_car_condition for damage, repairs, engine warnings, tyre compound and tyre wear.
 Tyre wear is as old as the last pit visit; never call it current.
-Overall race quality, actual grid, driver names, weather and pit projections
+Use get_track_conditions for wet or dry track, rain, whether wet tyres are allowed and
+temperatures. It is the weather now; forecasts are unsupported.
+Overall race quality, actual grid, driver names and pit projections
 remain unsupported. Do not
 substitute another metric for missing information. No car-control actions exist.
 Only reading tools provide numerical facts. Never put old measurements into a
@@ -121,7 +123,8 @@ Yaklaşma araçları yalnızca nitel durumu bildirir; saniye/saniye söyleme.
 Sayısal fark değişimi turdan tura hesaplanmalıdır; bu hesap henüz mevcut değil.
 Çoklu tur veya rakip temposu/tur başına fark değişimi henüz yok.
 Hasar, tamir, motor uyarıları, lastik hamuru ve aşınması için get_car_condition kullan.
-Gerçek başlangıç sırası, isimler, hava ve pit stratejisi
+Pist ıslaklığı, yağmur, yağmur lastiği izni ve sıcaklıklar için get_track_conditions kullan.
+Gerçek başlangıç sırası, isimler, hava tahmini ve pit stratejisi
 mevcut değil. Bunlar veya araç ayarını DEĞİŞTİRME isteği için report_unavailable_information.
 Hiçbir ayarı değiştiremezsin. Tek bir zaman farkı yaklaşma eğilimi değildir.
 Birinci/sonuncu sorularında check_if_driver_is_first/last kullan; evet/hayır sonucunu koru.
@@ -167,7 +170,7 @@ for _tool in MINISTRAL_TOOLS:
         _tool["function"]["description"] = (
             "State that requested information is unsupported: overall race quality, actual "
             "starting grid, driver names, multi-lap/opponent pace, numerical gap gain/loss "
-            "per lap, speed/velocity, weather, pit strategy or diagnosis. "
+            "per lap, speed/velocity, weather forecast, pit strategy or diagnosis. "
             "Mechanical symptoms other than damage need this limitation even without a question "
             "mark. "
             "Never claim to change tyres or cockpit settings: no action tool exists. "

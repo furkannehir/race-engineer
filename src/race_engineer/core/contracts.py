@@ -76,6 +76,27 @@ class CarCondition(ContractModel):
     tread_at_last_pit_visit: tuple[Percent, Percent, Percent, Percent] | None = None
 
 
+class TrackConditions(ContractModel):
+    """Track and weather now, never a forecast. None means not reported."""
+
+    wetness: (
+        Literal[
+            "dry",
+            "mostly dry",
+            "very lightly wet",
+            "lightly wet",
+            "moderately wet",
+            "very wet",
+            "extremely wet",
+        ]
+        | None
+    ) = None
+    wet_tyres_allowed: bool | None = None
+    raining: bool | None = None
+    track_temp_c: Annotated[float, Field(allow_inf_nan=False)] | None = None
+    air_temp_c: Annotated[float, Field(allow_inf_nan=False)] | None = None
+
+
 class OpponentState(ContractModel):
     driver_id: str = Field(min_length=1)
     position: int | None = Field(default=None, ge=1)
@@ -98,6 +119,7 @@ class TelemetryFrame(ContractModel):
     session_time_total_s: Annotated[float, Field(gt=0, lt=604800)] | None = None
     player: PlayerState
     car: CarCondition = CarCondition()
+    track: TrackConditions = TrackConditions()
     opponents: tuple[OpponentState, ...] = ()
     flags: tuple[RaceFlag, ...] = ()
     capabilities: tuple[str, ...] = ()

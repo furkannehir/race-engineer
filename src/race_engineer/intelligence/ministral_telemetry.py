@@ -100,6 +100,7 @@ _UNIT_LABELS = {
     "l/lap": "litres per lap",
     "m": "metres",
     "s": "seconds",
+    "degrees": "degrees",
     "laps": "laps",
     "positions": "positions",
     "cars": "cars with reported positions",
@@ -109,6 +110,7 @@ _UNIT_LABELS_TR = {
     "l/lap": "litre/tur",
     "m": "metre",
     "s": "saniye",
+    "degrees": "derece",
     "laps": "tur",
     "positions": "sıra",
     "cars": "sırası bildirilen araç",
@@ -139,6 +141,7 @@ _UNIT_PATTERNS = {
     "l": r"(?:litres?|liters?|l|litre(?:dir)?)",
     "s": r"(?:seconds?|secs?|s|saniye)",
     "m": r"(?:metres?|meters?|m|metre)",
+    "degrees": r"(?:degrees?(?:\s+celsius)?|°\s*c|derece)",
     "laps": r"(?:laps?|tur)",
     "lap": r"(?:laps?|tur)",
     "positions": r"(?:positions?|places?)",
@@ -464,8 +467,9 @@ class ReadOnlyRaceTools:
                 "opponent position/completed-lap count/signed gap. Select only requested signals. "
                 "Use opponent_position for a specific classified car, otherwise opponent selects "
                 "ahead/behind/leader. No speed/velocity, multi-lap pace trends, driver names, "
-                "weather or car controls. "
-                "For damage, engine warnings or tyres use get_car_condition. "
+                "forecasts or car controls. "
+                "For damage, engine warnings or tyres use get_car_condition; for track and "
+                "weather get_track_conditions. "
                 "For fresh current position/gaps prefer their dedicated tools.",
                 {
                     "signals": {

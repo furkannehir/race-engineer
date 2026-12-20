@@ -4,7 +4,13 @@ import math
 import re
 from typing import Literal
 
-from race_engineer.core.contracts import CarCondition, OpponentState, PlayerState, TelemetryFrame
+from race_engineer.core.contracts import (
+    CarCondition,
+    OpponentState,
+    PlayerState,
+    TelemetryFrame,
+    TrackConditions,
+)
 from race_engineer.core.enums import RaceFlag, SessionPhase
 from race_engineer.telemetry.iracing.raw import IracingDriverMetadata, IracingRawSample
 
@@ -37,6 +43,17 @@ SESSION_PARADE_LAPS = 3
 SESSION_RACING = 4
 SESSION_CHECKERED = 5
 SESSION_COOL_DOWN = 6
+
+# TrackWetness, starting at 1. Zero is the simulator's own "unknown".
+WETNESS = (
+    "dry",
+    "mostly dry",
+    "very lightly wet",
+    "lightly wet",
+    "moderately wet",
+    "very wet",
+    "extremely wet",
+)
 
 CAPABILITY_VARIABLES: dict[str, frozenset[str]] = {
     "flags": frozenset({"SessionFlags"}),
@@ -247,6 +264,19 @@ def _car_condition(sample: IracingRawSample) -> CarCondition:
     )
 
 
+def _track_conditions(sample: IracingRawSample) -> TrackConditions:
+    level = sample.track_wetness
+    return TrackConditions.model_validate(
+        {
+            "wetness": _at(WETNESS, level - 1) if level is not None else None,
+            "wet_tyres_allowed": sample.declared_wet,
+            "raining": sample.precipitation > 0 if sample.precipitation is not None else None,
+            "track_temp_c": sample.track_temp_c,
+            "air_temp_c": sample.air_temp_c,
+        }
+    )
+
+
 def normalize_sample(sample: IracingRawSample) -> TelemetryFrame | None:
     """Return `None` until the source exposes the minimum identity and timing fields."""
 
@@ -310,6 +340,7 @@ def normalize_sample(sample: IracingRawSample) -> TelemetryFrame | None:
             car_behind_distance_m=_valid_non_negative(sample.car_behind_distance_m),
         ),
         car=_car_condition(sample),
+        track=_track_conditions(sample),
         opponents=_opponents(sample, player_idx),
         flags=flags,
         capabilities=capabilities,
