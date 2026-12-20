@@ -21,9 +21,13 @@ SELECTED_VARIABLES = (
     "AirTemp",
     "CarDistAhead",
     "CarDistBehind",
+    "CarIdxEstTime",
     "CarIdxF2Time",
     "CarIdxLapCompleted",
+    "CarIdxLapDistPct",
+    "CarIdxOnPitRoad",
     "CarIdxPosition",
+    "CarIdxTrackSurface",
     "EngineWarnings",
     "FuelLevel",
     "IsReplayPlaying",
@@ -122,6 +126,12 @@ def _float_tuple(value: object) -> tuple[float, ...]:
     )
 
 
+def _bool_tuple(value: object) -> tuple[bool, ...]:
+    if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
+        return ()
+    return tuple(bool(item) for item in value)
+
+
 def _tyre_compound_names(driver_info: object) -> tuple[str, ...]:
     """Each car lists its own compounds; the telemetry gives only an index into them."""
     tyres = driver_info.get("DriverTires") if isinstance(driver_info, Mapping) else None
@@ -196,11 +206,13 @@ class PyIrSdkSource:
                     if car_idx is None or car_idx < 0:
                         continue
                     user_id = _optional_int(raw_driver.get("UserID"))
+                    lap = _optional_float(raw_driver.get("CarClassEstLapTime"))
                     drivers.append(
                         IracingDriverMetadata(
                             car_idx=car_idx,
                             user_id=user_id if user_id is not None and user_id >= 0 else None,
                             is_pace_car=bool(raw_driver.get("CarIsPaceCar", 0)),
+                            class_lap_s=lap if lap is not None and lap > 0 else None,
                         )
                     )
 
@@ -293,6 +305,10 @@ class PyIrSdkSource:
             car_idx_positions=_int_tuple(values["CarIdxPosition"]),
             car_idx_laps_completed=_int_tuple(values["CarIdxLapCompleted"]),
             car_idx_f2_time_s=_float_tuple(values["CarIdxF2Time"]),
+            car_idx_lap_fraction=_float_tuple(values["CarIdxLapDistPct"]),
+            car_idx_est_time_s=_float_tuple(values["CarIdxEstTime"]),
+            car_idx_surface=_int_tuple(values["CarIdxTrackSurface"]),
+            car_idx_on_pit_road=_bool_tuple(values["CarIdxOnPitRoad"]),
             drivers=self._drivers,
         )
         total_finished = self._monotonic()

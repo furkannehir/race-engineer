@@ -12,6 +12,7 @@ from race_engineer.core.contracts import (
     PlayerState,
     TelemetryFrame,
     TrackConditions,
+    TrackGaps,
 )
 from race_engineer.core.enums import RaceFlag, SessionPhase
 from race_engineer.telemetry.iracing.raw import IracingDriverMetadata, IracingRawSample
@@ -45,6 +46,10 @@ SESSION_PARADE_LAPS = 3
 SESSION_RACING = 4
 SESSION_CHECKERED = 5
 SESSION_COOL_DOWN = 6
+
+# CarIdxTrackSurface values for a car that is out on the circuit: off track, approaching
+# the pits and on track. The others are "not in the world" and "in a pit stall".
+ON_CIRCUIT = frozenset({0, 2, 3})
 
 # PitSvFlags bits: one per tyre from the front left, then the other services.
 SERVICE_FUEL = 0x10
@@ -196,6 +201,51 @@ def _same_lap_gap(
     ):
         return None
     return opponent_f2 - player_f2
+
+
+def _track_gaps(sample: IracingRawSample, player_idx: int) -> TrackGaps:
+    """Time to the nearest car on the road each way, from iRacing's own lap-time estimate.
+
+    Each car counts as ahead or behind by the shorter way round, up to half a lap. The
+    estimate runs from zero at the line, so a pair either side of it needs a lap added.
+    """
+    cars = {driver.car_idx: driver for driver in sample.drivers}
+
+    def place(car_idx: int) -> tuple[float, float] | None:
+        fraction = _at(sample.car_idx_lap_fraction, car_idx)
+        estimate = _valid_non_negative(_at(sample.car_idx_est_time_s, car_idx))
+        if (
+            _at(sample.car_idx_surface, car_idx) not in ON_CIRCUIT
+            or _at(sample.car_idx_on_pit_road, car_idx) is not False
+            or fraction is None
+            or not 0 <= fraction <= 1
+            or estimate is None
+        ):
+            return None
+        return fraction, estimate
+
+    player = place(player_idx)
+    lap = cars[player_idx].class_lap_s if player_idx in cars else None
+    if player is None or lap is None:
+        return TrackGaps()
+    nearest: dict[bool, tuple[float, float]] = {}
+    for car_idx, car in cars.items():
+        other = place(car_idx)
+        if car_idx == player_idx or car.is_pace_car or other is None:
+            continue
+        # Another class covers the same stretch in a different time; use the player's pace.
+        pace = lap / car.class_lap_s if car.class_lap_s else 1
+        distance, seconds = other[0] - player[0], other[1] * pace - player[1]
+        if abs(distance) > 0.5:
+            way = -1 if distance > 0 else 1
+            distance, seconds = distance + way, seconds + way * lap
+        ahead = distance > 0
+        if ahead not in nearest or abs(distance) < nearest[ahead][0]:
+            nearest[ahead] = abs(distance), max(0.0, seconds if ahead else -seconds)
+    return TrackGaps(
+        ahead_s=round(nearest[True][1], 1) if True in nearest else "clear",
+        behind_s=round(nearest[False][1], 1) if False in nearest else "clear",
+    )
 
 
 def _opponents(sample: IracingRawSample, player_idx: int) -> tuple[OpponentState, ...]:
@@ -371,6 +421,7 @@ def normalize_sample(sample: IracingRawSample) -> TelemetryFrame | None:
         car=_car_condition(sample),
         track=_track_conditions(sample),
         next_stop=_next_stop(sample),
+        on_track=_track_gaps(sample, player_idx),
         incidents=Incidents(
             driver=_valid_count(sample.driver_incidents),
             team=_valid_count(sample.team_incidents),

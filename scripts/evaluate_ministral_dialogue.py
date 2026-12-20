@@ -13,6 +13,7 @@ from race_engineer.core.contracts import (
     Incidents,
     NextStopService,
     TrackConditions,
+    TrackGaps,
 )
 from race_engineer.core.enums import RaceFlag, SessionPhase
 from race_engineer.evaluation.system import file_sha256
@@ -77,7 +78,7 @@ def advance(memory, update, *, builder=None):
             frame_changes[name] = update[name]
     for name, model in (
         ("car", CarCondition), ("track", TrackConditions), ("incidents", Incidents),
-        ("next_stop", NextStopService),
+        ("next_stop", NextStopService), ("on_track", TrackGaps),
     ):
         if name in update:
             frame_changes[name] = model.model_validate(update[name])

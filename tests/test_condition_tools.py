@@ -7,11 +7,17 @@ import pytest
 from test_lfm3_dialogue import call
 from test_ministral_telemetry import ask, setup
 
-from race_engineer.core.contracts import CarCondition, Incidents, NextStopService, TrackConditions
+from race_engineer.core.contracts import (
+    CarCondition,
+    Incidents,
+    NextStopService,
+    TrackConditions,
+    TrackGaps,
+)
 from race_engineer.intelligence.fact_fallback import fallback_speech, radio_facts
 from race_engineer.intelligence.local_model import LocalIntelligenceError
 from race_engineer.telemetry.iracing import normalize_sample
-from race_engineer.telemetry.iracing.raw import load_raw_samples
+from race_engineer.telemetry.iracing.raw import IracingDriverMetadata, load_raw_samples
 from scripts.lfm3_dialogue import ChatReply
 
 ROOT = Path(__file__).parents[1]
@@ -340,3 +346,100 @@ def test_next_stop_fuel_is_always_spoken_as_a_selection(draft):
     )
     answer = asyncio.run(app.respond(ask(app, "How much fuel at the stop?")))
     assert answer.text == "45 litres selected."
+
+
+GAP_AHEAD, GAP_BEHIND = call("get_gap_ahead"), call("get_gap_behind")
+
+
+def on_track(*cars, laps=None, pace_car=None, surface=None, in_pits=()):
+    """Cars as (lap fraction, seconds from the line); the first one is the player."""
+    count = len(cars)
+    laps = laps or (100.0,) * count
+    return normalized(
+        session_type="Practice", player_car_idx=0,
+        car_idx_lap_fraction=tuple(car[0] for car in cars),
+        car_idx_est_time_s=tuple(car[1] for car in cars),
+        car_idx_surface=surface or (3,) * count,
+        car_idx_on_pit_road=tuple(index in in_pits for index in range(count)),
+        drivers=tuple(
+            IracingDriverMetadata(car_idx=i, class_lap_s=laps[i], is_pace_car=i == pace_car)
+            for i in range(count)
+        ),
+    ).on_track
+
+
+def test_the_gap_on_track_is_to_the_nearest_car_each_way():
+    assert on_track((0.50, 48.0), (0.53, 51.24), (0.60, 58.0), (0.48, 45.5)) == TrackGaps(
+        ahead_s=3.2, behind_s=2.5,
+    )
+
+
+def test_the_gap_on_track_crosses_the_start_line():
+    assert on_track((0.99, 99.0), (0.01, 1.5)) == TrackGaps(ahead_s=2.5, behind_s="clear")
+    assert on_track((0.01, 1.5), (0.99, 99.0)) == TrackGaps(ahead_s="clear", behind_s=2.5)
+
+
+def test_another_class_is_timed_at_the_players_pace():
+    # Half way round for both, but the faster car needs only 40 s to get there.
+    assert on_track((0.50, 50.0), (0.55, 44.0), laps=(100.0, 80.0)).ahead_s == 5.0
+
+
+def test_cars_off_the_circuit_do_not_count():
+    cars = ((0.50, 50.0), (0.51, 51.0))
+    clear = TrackGaps(ahead_s="clear", behind_s="clear")
+    assert on_track(*cars, pace_car=1) == clear
+    assert on_track(*cars, in_pits=(1,)) == clear
+    assert on_track(*cars, surface=(3, -1)) == on_track(*cars, surface=(3, 1)) == clear
+    assert on_track(*cars, surface=(3, 0)).ahead_s == 1.0  # Spinning off is still traffic.
+
+
+def test_no_gap_on_track_from_the_pits_or_without_the_readings():
+    cars = ((0.50, 50.0), (0.51, 51.0))
+    assert on_track(*cars, in_pits=(0,)) == on_track(*cars, surface=(1, 3)) == TrackGaps()
+    assert normalized(session_type="Practice").on_track == TrackGaps()
+
+
+@pytest.mark.parametrize("session_type", ["Practice", "Lone Qualify", "Offline Testing"])
+def test_gap_questions_outside_a_race_use_the_road_not_the_order(session_type):
+    state = {"session_type": session_type, "on_track": TrackGaps(ahead_s=3.2, behind_s=1.0)}
+    app, model = app_with(
+        ChatReply(None, (GAP_AHEAD,)), ChatReply("Car ahead is 3.2 seconds up the road."), **state,
+    )
+    answer = asyncio.run(app.respond(ask(app, "Gap ahead")))
+    assert answer.text == "Car ahead is 3.2 seconds up the road."
+    assert "nearest car on track ahead of the driver" in model.requests[1][0][-1]["content"]
+    app, _ = app_with(
+        ChatReply(None, (GAP_BEHIND,)), ChatReply("You're 1 second behind."),
+        ChatReply("You're 1 second behind."), **state,
+    )
+    answer = asyncio.run(app.respond(ask(app, "Gap behind")))
+    assert answer.text == "Gap behind, 1 second."  # The reversed claim never reaches the radio.
+
+
+def test_a_race_keeps_the_gap_to_the_car_on_the_same_lap():
+    gaps = TrackGaps(ahead_s=9.9, behind_s=9.9)
+    raced, _ = app_with(session_type="Race", on_track=gaps)
+    untouched, _ = app_with()
+    for operation in (GAP_AHEAD, GAP_BEHIND):
+        (gap,), (expected,) = raced._tools((operation,))[1], untouched._tools((operation,))[1]
+        assert gap.value == expected.value != 9.9
+
+
+def test_a_clear_road_is_an_answer_and_an_unknown_gap_is_not():
+    clear = {"session_type": "Practice", "on_track": TrackGaps(ahead_s="clear", behind_s="clear")}
+    for language, operation, expected in (
+        ("en", GAP_AHEAD, "Ahead, no car within half a lap."),
+        ("tr", GAP_BEHIND, "Arkanda, yarım tur içinde araç yok."),
+    ):
+        assert plain(operation, language, **clear) == expected
+    app, _ = app_with(
+        ChatReply(None, (GAP_AHEAD,)), ChatReply("{{clear_ahead}}."),
+        ChatReply(None, (call("recall_radio_reading", quantity="gap_ahead"),)),
+        ChatReply("I said {{clear_ahead}}."), **clear,
+    )
+    assert asyncio.run(app.respond(ask(app, "Gap ahead"))).text == "no car within half a lap."
+    recalled = asyncio.run(app.respond(ask(app, "What did you say?")))
+    assert recalled.text == "I said no car within half a lap."
+    app, _ = app_with(session_type="Practice")
+    _, evidence, unknowns = app._tools((GAP_AHEAD,))
+    assert not evidence and unknowns == ("gap_ahead:missing_current_value",)

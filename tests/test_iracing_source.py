@@ -16,6 +16,8 @@ class FakeSdk:
             "SessionTime",
             "PlayerCarIdx",
             "Speed",
+            "CarIdxEstTime",
+            "CarIdxOnPitRoad",
         ]
         self.values: dict[str, object] = {
             "SessionUniqueID": 123,
@@ -24,6 +26,8 @@ class FakeSdk:
             "SessionTime": 4.5,
             "PlayerCarIdx": 0,
             "Speed": 12.5,
+            "CarIdxEstTime": [41.5],
+            "CarIdxOnPitRoad": [False],
             "DriverInfo": {
                 "DriverTires": [
                     {"TireIndex": 1, "TireCompoundType": "Wet"},
@@ -35,6 +39,7 @@ class FakeSdk:
                         "UserID": 99,
                         "UserName": "Must Not Be Retained",
                         "CarIsPaceCar": 0,
+                        "CarClassEstLapTime": 92.6,
                     }
                 ]
             },
@@ -80,6 +85,10 @@ def test_sdk_source_freezes_sample_and_discards_personal_metadata(
     assert sample.drivers[0].user_id == 99
     assert sample.tyre_compound_names == ("Hard", "Wet")
     assert sample.incident_limit == 25
+    assert sample.drivers[0].class_lap_s == 92.6
+    assert sample.car_idx_est_time_s == (41.5,)
+    assert sample.car_idx_on_pit_road == (False,)
+    assert sample.car_idx_surface == ()  # Not offered by this fake car.
     assert sample.tyre_tread == ()  # Not offered by this fake car.
     assert "Must Not Be Retained" not in sample.model_dump_json()
     assert sdk.freeze_calls == sdk.unfreeze_calls == 1

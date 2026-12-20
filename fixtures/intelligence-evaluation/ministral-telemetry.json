@@ -1,5 +1,5 @@
 {
-  "revision": "ministral-telemetry-development-v5",
+  "revision": "ministral-telemetry-development-v6",
   "fixture": "fixtures/synthetic/ministral-telemetry",
   "sequences": [
     {"id": "ready-readings", "language": "en", "turns": [
@@ -88,6 +88,11 @@
       {"question": "Add ten litres more at the stop", "unavailable": true},
       {"question": "Don't change the tyres", "unavailable": true},
       {"question": "Put wets on at the next stop", "unavailable": true}
+    ]},
+    {"id": "practice-gaps", "language": "en", "turns": [
+      {"question": "Gap ahead", "update": {"session_type": "Practice", "on_track": {"ahead_s": 3.2, "behind_s": 12.6}}, "tool": "get_gap_ahead"},
+      {"question": "Gap behind", "tool": "get_gap_behind"},
+      {"question": "Anyone close behind me?", "update": {"on_track": {"ahead_s": 3.4, "behind_s": "clear"}}, "tool": "get_gap_behind"}
     ]},
     {"id": "car-condition-turkish", "language": "tr", "turns": [
       {"question": "Arabada hasar var mı?", "update": {"car": {"repairs": "optional", "engine_warnings": []}}, "tool": "get_car_condition"},

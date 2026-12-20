@@ -399,12 +399,8 @@ def definitions() -> list[dict[str, Any]]:
     ]
 
 
-def read_condition(
-    name: str, arguments: dict[str, Any], frame: TelemetryFrame, language: str
-) -> tuple[list[EvidenceItem], list[str], dict[str, str]]:
-    """Evidence, unavailable names and the meaning of each reading."""
-    readings, missing = CONDITION_TOOLS[name](frame, arguments)
-    evidence = [
+def _evidence(readings: list[Reading], frame: TelemetryFrame, language: str) -> list[EvidenceItem]:
+    return [
         EvidenceItem(
             evidence_id=PREFIX + item.metric,
             session_id=frame.session_id,
@@ -422,8 +418,50 @@ def read_condition(
         )
         for item in readings
     ]
+
+
+TRACK_GAP_TOOLS = {"get_gap_ahead": "ahead", "get_gap_behind": "behind"}
+
+
+def gaps_follow_the_track(frame: TelemetryFrame) -> bool:
+    """Outside a race the order is set by lap times, so the next car in it can be anywhere."""
+    return frame.session_type is not None and frame.session_type.casefold() != "race"
+
+
+def read_track_gap(name: str, frame: TelemetryFrame, language: str) -> EvidenceItem | None:
+    """The gap on the road: seconds, a clear road, or None when the simulator doesn't say."""
+    side = TRACK_GAP_TOOLS[name]
+    gap = frame.on_track.ahead_s if side == "ahead" else frame.on_track.behind_s
+    if gap is None:
+        return None
+    if gap == "clear":
+        say = ("no car within half a lap", "yarım tur içinde araç yok")
+        return _evidence(
+            [_phrase(f"clear_{side}", say, f"No car close {side} on track")], frame, language
+        )[0]
+    return EvidenceItem(
+        evidence_id=f"track-gap:{side}",
+        session_id=frame.session_id,
+        source_sequence=frame.sequence,
+        observed_at=frame.observed_at,
+        kind="measurement",
+        temporal_scope="current",
+        subject=f"car_{side}",
+        metric="gap_s",
+        value=gap,
+        unit="s",
+        source_fields=(f"frame.on_track.{side}_s",),
+        valid_until=frame.observed_at + timedelta(seconds=3),
+    )
+
+
+def read_condition(
+    name: str, arguments: dict[str, Any], frame: TelemetryFrame, language: str
+) -> tuple[list[EvidenceItem], list[str], dict[str, str]]:
+    """Evidence, unavailable names and the meaning of each reading."""
+    readings, missing = CONDITION_TOOLS[name](frame, arguments)
     return (
-        evidence,
+        _evidence(readings, frame, language),
         [metric + ":missing_current_value" for metric in missing],
         {PREFIX + item.metric: item.meaning for item in readings},
     )

@@ -123,6 +123,16 @@ class OpponentState(ContractModel):
     gap_to_player_s: float | None = Field(default=None, allow_inf_nan=False)
 
 
+class TrackGaps(ContractModel):
+    """Seconds to the nearest car on the road, whatever its lap or position.
+
+    "clear" means no car within half a lap; None means the simulator did not say.
+    """
+
+    ahead_s: Annotated[float, Field(ge=0, allow_inf_nan=False)] | Literal["clear"] | None = None
+    behind_s: Annotated[float, Field(ge=0, allow_inf_nan=False)] | Literal["clear"] | None = None
+
+
 class TelemetryFrame(ContractModel):
     schema_version: Literal["telemetry-frame.v1"] = "telemetry-frame.v1"
     source: str = Field(min_length=1)
@@ -141,6 +151,7 @@ class TelemetryFrame(ContractModel):
     track: TrackConditions = TrackConditions()
     incidents: Incidents = Incidents()
     next_stop: NextStopService | None = None
+    on_track: TrackGaps = TrackGaps()
     opponents: tuple[OpponentState, ...] = ()
     flags: tuple[RaceFlag, ...] = ()
     capabilities: tuple[str, ...] = ()

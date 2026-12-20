@@ -41,6 +41,8 @@ _LABELS: dict[str, tuple[str, str]] = {
     "tyre_change": ("New tyres", "Yeni lastik"),
     "required_repair_s": ("Required repairs", "Zorunlu tamir"),
     "optional_repair_s": ("Optional repairs", "İsteğe bağlı tamir"),
+    "clear_ahead": ("Ahead", "Önünde"),
+    "clear_behind": ("Behind", "Arkanda"),
     "time_remaining_s": ("Time remaining", "Kalan süre"),
 }
 _GAP_LABELS = {

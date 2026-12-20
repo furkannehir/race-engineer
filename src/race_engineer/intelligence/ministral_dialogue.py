@@ -16,7 +16,12 @@ from race_engineer.core.intelligence import (
     EvidenceReference,
     GroundedResponse,
 )
-from race_engineer.intelligence.condition_tools import CONDITION_TOOLS
+from race_engineer.intelligence.condition_tools import (
+    CONDITION_TOOLS,
+    TRACK_GAP_TOOLS,
+    gaps_follow_the_track,
+    read_track_gap,
+)
 from race_engineer.intelligence.fact_fallback import fallback_speech, radio_facts
 from race_engineer.intelligence.local_model import LocalIntelligenceError
 from race_engineer.intelligence.ministral_telemetry import (
@@ -185,6 +190,7 @@ for _tool in MINISTRAL_TOOLS:
         )
     elif _tool["function"]["name"] in {"get_gap_ahead", "get_gap_behind"}:
         _tool["function"]["description"] += (
+            " Outside a race it is the nearest car on track, whatever its position."
             " Interval only; for catching use relative-pace/catch tools, not this single gap."
             " For a clarification of what you said, use recall_radio_reading instead."
         )
@@ -397,6 +403,15 @@ class MinistralDialogue(NativeToolDialogue):
             "stage directions or examples."
         )
 
+    def read_fact(
+        self, name: str, capability: str, metric: str
+    ) -> tuple[EvidenceItem | None, str | None]:
+        frame = self.memory.latest_context().frame
+        if name in TRACK_GAP_TOOLS and gaps_follow_the_track(frame):
+            gap = read_track_gap(name, frame, self.read_tools.language)
+            return gap, None if gap else "missing_current_value"
+        return super().read_fact(name, capability, metric)
+
     def _tools(self, calls: Calls) -> ToolResults:
         if len(calls) != 1:
             raise LocalIntelligenceError("dialogue_invalid_tool_batch")
@@ -405,6 +420,11 @@ class MinistralDialogue(NativeToolDialogue):
             results, evidence, unknowns = self.read_tools.execute(calls[0])
             self._last_read = (evidence, unknowns)
             return results, evidence, unknowns
+        frame = self.memory.latest_context().frame
+        if calls[0].name in TRACK_GAP_TOOLS and gaps_follow_the_track(frame):
+            gap = read_track_gap(calls[0].name, frame, self.read_tools.language)
+            if gap is not None and extended_evidence((gap,)):
+                return reading_message(calls[0], (gap,), ()), (gap,), ()
         if calls and calls[0].name == "reply_to_driver":
             message = calls[0].arguments.get("message")
             if (
@@ -490,7 +510,13 @@ class MinistralDialogue(NativeToolDialogue):
         if selected and selected[0].name in _QUANTITY and answer.evidence_ids:
             key = _QUANTITY[selected[0].name]
             item = next(item for item in evidence if item.evidence_id in answer.evidence_ids)
-            self._delivered[key] = item
+            # A gap can be recalled as a clear road, which has no number.
+            self._delivered.pop(key, None)
+            self._delivered_extended.pop(key, None)
+            if extended_evidence((item,)):
+                self._delivered_extended[key] = (item,)
+            else:
+                self._delivered[key] = item
             self._last_quantity = key
         if selected and self.read_tools.is_tool(selected[0].name) and answer.evidence_ids:
             spoken = tuple(item for item in evidence if item.evidence_id in answer.evidence_ids)
