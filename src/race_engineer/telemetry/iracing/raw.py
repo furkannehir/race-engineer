@@ -12,6 +12,9 @@ class IracingDriverMetadata(ContractModel):
     car_idx: int = Field(ge=0)
     user_id: int | None = Field(default=None, ge=0)
     is_pace_car: bool = False
+    # Kept in memory for the spoken answer, never written out with a sample.
+    name: str | None = Field(default=None, exclude=True, repr=False)
+    class_lap_s: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
 
 class IracingRawSample(ContractModel):
@@ -39,11 +42,33 @@ class IracingRawSample(ContractModel):
     speed_mps: float | None = Field(default=None, allow_inf_nan=False)
     fuel_l: float | None = Field(default=None, allow_inf_nan=False)
     on_pit_road: bool | None = None
+    engine_warnings: int | None = Field(default=None, ge=0)
+    required_repair_s: float | None = Field(default=None, allow_inf_nan=False)
+    optional_repair_s: float | None = Field(default=None, allow_inf_nan=False)
+    tyre_compound: int | None = None
+    tyre_compound_names: tuple[str, ...] = ()
+    tyre_tread: tuple[float, ...] = ()
+    track_wetness: int | None = None
+    declared_wet: bool | None = None
+    precipitation: float | None = Field(default=None, allow_inf_nan=False)
+    track_temp_c: float | None = Field(default=None, allow_inf_nan=False)
+    air_temp_c: float | None = Field(default=None, allow_inf_nan=False)
+    driver_incidents: int | None = None
+    team_incidents: int | None = None
+    incident_limit: int | Literal["unlimited"] | None = None
+    pit_service_flags: int | None = Field(default=None, ge=0)
+    pit_service_fuel_l: float | None = Field(default=None, allow_inf_nan=False)
+    pit_service_tyre_compound: int | None = None
     car_ahead_distance_m: float | None = Field(default=None, allow_inf_nan=False)
     car_behind_distance_m: float | None = Field(default=None, allow_inf_nan=False)
     car_idx_positions: tuple[int, ...] = ()
     car_idx_laps_completed: tuple[int, ...] = ()
     car_idx_f2_time_s: tuple[float, ...] = ()
+    car_idx_lap_fraction: tuple[float, ...] = ()
+    car_idx_best_lap_s: tuple[float, ...] = ()
+    car_idx_est_time_s: tuple[float, ...] = ()
+    car_idx_surface: tuple[int, ...] = ()
+    car_idx_on_pit_road: tuple[bool, ...] = ()
     drivers: tuple[IracingDriverMetadata, ...] = ()
 
 

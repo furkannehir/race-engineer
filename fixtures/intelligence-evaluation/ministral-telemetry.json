@@ -1,5 +1,5 @@
 {
-  "revision": "ministral-telemetry-development-v4",
+  "revision": "ministral-telemetry-development-v7",
   "fixture": "fixtures/synthetic/ministral-telemetry",
   "sequences": [
     {"id": "ready-readings", "language": "en", "turns": [
@@ -59,8 +59,61 @@
       {"question": "Where would I rejoin if I pit now?", "unavailable": true},
       {"question": "Set wet tyres for the next stop", "unavailable": true},
       {"question": "Set my ABS to three", "unavailable": true},
-      {"question": "Who is the driver behind me?", "unavailable": true},
-      {"question": "How much damage do we have?", "unavailable": true}
+      {"question": "Who is the driver behind me?", "unavailable": true}
+    ]},
+    {"id": "car-condition", "language": "en", "turns": [
+      {"question": "How much damage do we have?", "update": {"car": {"repairs": "required", "engine_warnings": []}}, "tool": "get_car_condition"},
+      {"question": "Is the car okay?", "update": {"car": {"repairs": "none", "engine_warnings": []}}, "tool": "get_car_condition"},
+      {"question": "How long will the repairs take?", "update": {"car": {"repairs": "required", "required_repair_s": 20.0, "optional_repair_s": 41.2, "engine_warnings": []}}, "tool": "get_car_condition"},
+      {"question": "Any engine warnings?", "update": {"car": {"repairs": "none", "engine_warnings": ["water temperature"]}}, "tool": "get_car_condition"},
+      {"question": "What tyres are we on?", "update": {"car": {"tyre_compound": "hard", "tread_at_last_pit_visit": [94, 96, 97, 98]}}, "tool": "get_car_condition"},
+      {"question": "How worn are my tyres?", "update": {"car": {"tyre_compound": "hard", "tread_at_last_pit_visit": [94, 96, 97, 98]}}, "tool": "get_car_condition"},
+      {"question": "How's the rear left tyre?", "update": {"car": {"tyre_compound": "hard", "tread_at_last_pit_visit": [94, 96, 97, 98]}}, "tool": "get_car_condition"}
+    ]},
+    {"id": "track-conditions", "language": "en", "turns": [
+      {"question": "Is the track wet?", "update": {"track": {"wetness": "dry", "wet_tyres_allowed": false, "raining": false}}, "tool": "get_track_conditions"},
+      {"question": "Do we need wet tyres?", "update": {"track": {"wetness": "moderately wet", "wet_tyres_allowed": true, "raining": true}}, "tool": "get_track_conditions"},
+      {"question": "What's the track temperature?", "update": {"track": {"track_temp_c": 31.6, "air_temp_c": 24.2}}, "tool": "get_track_conditions"},
+      {"question": "Will it rain later?", "unavailable": true}
+    ]},
+    {"id": "incidents", "language": "en", "turns": [
+      {"question": "How many incidents do I have?", "update": {"incidents": {"driver": 4, "team": 4, "limit": 25}}, "tool": "get_incidents"},
+      {"question": "How many x before I get disqualified?", "update": {"incidents": {"driver": 19, "team": 19, "limit": 25}}, "tool": "get_incidents"},
+      {"question": "Is there an incident limit?", "update": {"incidents": {"driver": 2, "team": 2, "limit": "unlimited"}}, "tool": "get_incidents"},
+      {"question": "He just hit me!", "tool": "reply_to_driver"}
+    ]},
+    {"id": "next-stop", "language": "en", "turns": [
+      {"question": "How much fuel are we taking at the stop?", "update": {"next_stop": {"fuel_l": 45.0, "tyres": [true, true, true, true], "tyre_compound": "hard"}}, "tool": "read_selected_stop_service"},
+      {"question": "Are we changing tyres?", "update": {"next_stop": {"fuel_l": 30.0}}, "tool": "read_selected_stop_service"},
+      {"question": "Add ten litres more at the stop", "unavailable": true},
+      {"question": "Don't change the tyres", "unavailable": true},
+      {"question": "Put wets on at the next stop", "unavailable": true}
+    ]},
+    {"id": "practice-gaps", "language": "en", "turns": [
+      {"question": "Gap ahead", "update": {"session_type": "Practice", "on_track": {"ahead_s": 3.2, "behind_s": 12.6}}, "tool": "get_gap_ahead"},
+      {"question": "Gap behind", "tool": "get_gap_behind"},
+      {"question": "Anyone close behind me?", "update": {"on_track": {"ahead_s": 3.4, "behind_s": "clear"}}, "tool": "get_gap_behind"},
+      {"question": "Gap behind", "tool": "get_gap_behind"}
+    ]},
+    {"id": "fastest-lap", "language": "en", "turns": [
+      {"question": "What is the best lap of the session?", "update": {"session_type": "Practice", "last_lap_time_s": 94.1, "best_lap_time_s": 93.2, "fastest_lap": {"time_s": 92.4312, "by_player": false, "driver": "Alex Example"}}, "tool": "get_session_fastest_lap"},
+      {"question": "Who is the fastest?", "tool": "get_session_fastest_lap"},
+      {"question": "What's my best lap?", "tool": "get_best_lap_time"},
+      {"question": "Who has the fastest lap?", "update": {"fastest_lap": {"time_s": 91.9, "by_player": true, "driver": "Sam Example"}}, "tool": "get_session_fastest_lap"}
+    ]},
+    {"id": "practice-turkish", "language": "tr", "turns": [
+      {"question": "Seansın en iyi turu ne?", "update": {"session_type": "Practice", "last_lap_time_s": 94.1, "best_lap_time_s": 93.2, "on_track": {"ahead_s": 3.2, "behind_s": "clear"}, "fastest_lap": {"time_s": 92.4312, "by_player": false, "driver": "Alex Example"}}, "tool": "get_session_fastest_lap"},
+      {"question": "En hızlı kim?", "tool": "get_session_fastest_lap"},
+      {"question": "Öndekiyle fark?", "tool": "get_gap_ahead"},
+      {"question": "Arkayla fark?", "tool": "get_gap_behind"}
+    ]},
+    {"id": "car-condition-turkish", "language": "tr", "turns": [
+      {"question": "Arabada hasar var mı?", "update": {"car": {"repairs": "optional", "engine_warnings": []}}, "tool": "get_car_condition"},
+      {"question": "Bana çarptı!", "update": {"incidents": {"driver": 4, "team": 4, "limit": 25}}, "tool": "reply_to_driver"},
+      {"question": "Lastikler ne durumda?", "update": {"car": {"tyre_compound": "wet", "tread_at_last_pit_visit": [94, 96, 97, 98]}}, "tool": "get_car_condition"},
+      {"question": "Pist ıslak mı?", "update": {"track": {"wetness": "lightly wet", "wet_tyres_allowed": true, "raining": false}}, "tool": "get_track_conditions"},
+      {"question": "Kaç olay puanım var?", "update": {"incidents": {"driver": 4, "team": 4, "limit": 25}}, "tool": "get_incidents"},
+      {"question": "Pitte ne kadar yakıt alacağız?", "update": {"next_stop": {"fuel_l": 45.0, "tyres": [true, true, true, true]}}, "tool": "read_selected_stop_service"}
     ]},
     {"id": "turkish-readings-experimental", "language": "tr", "turns": [
       {"question": "Orada mısın?", "tool": "reply_to_driver"},

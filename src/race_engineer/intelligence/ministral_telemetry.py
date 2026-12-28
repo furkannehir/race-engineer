@@ -25,13 +25,20 @@ from race_engineer.intelligence.capabilities import (
     _POSITION_WINDOW_S,
     DeterministicRaceCapabilities,
 )
+from race_engineer.intelligence.condition_tools import (
+    CONDITION_TOOLS,
+    read_condition,
+)
+from race_engineer.intelligence.condition_tools import (
+    definitions as condition_definitions,
+)
 from race_engineer.intelligence.local_model import LocalIntelligenceError
 from race_engineer.intelligence.native_dialogue import Evidence, Messages, ToolResults
 from race_engineer.intelligence.native_model import NativeToolCall, function_tool
 from race_engineer.intelligence.telemetry_memory import BoundedTelemetryMemory
 from race_engineer.language.lap_times import format_lap_time, round_for_radio
 
-LAP_TIME_METRICS = {"last_lap_time_s", "best_lap_time_s"}
+LAP_TIME_METRICS = {"last_lap_time_s", "best_lap_time_s", "session_fastest_lap_s"}
 
 CAPABILITY_TOOLS = {
     "get_race_classification": "current_classification",
@@ -93,6 +100,7 @@ _UNIT_LABELS = {
     "l/lap": "litres per lap",
     "m": "metres",
     "s": "seconds",
+    "degrees": "degrees",
     "laps": "laps",
     "positions": "positions",
     "cars": "cars with reported positions",
@@ -102,6 +110,7 @@ _UNIT_LABELS_TR = {
     "l/lap": "litre/tur",
     "m": "metre",
     "s": "saniye",
+    "degrees": "derece",
     "laps": "tur",
     "positions": "sıra",
     "cars": "sırası bildirilen araç",
@@ -132,6 +141,8 @@ _UNIT_PATTERNS = {
     "l": r"(?:litres?|liters?|l|litre(?:dir)?)",
     "s": r"(?:seconds?|secs?|s|saniye)",
     "m": r"(?:metres?|meters?|m|metre)",
+    "incidents": r"(?:incidents?(?:\s+points?)?|points?|x|olay(?:\s+puanı)?)",
+    "degrees": r"(?:degrees?(?:\s+celsius)?|°\s*c|derece)",
     "laps": r"(?:laps?|tur)",
     "lap": r"(?:laps?|tur)",
     "positions": r"(?:positions?|places?)",
@@ -436,6 +447,11 @@ class ReadOnlyRaceTools:
                         )
                         + " Also returns supporting current ranks. Use the returned Yes/No fact."
                     )
+            if name == "get_best_lap_time":
+                description = (
+                    "Read the time of the DRIVER'S OWN best lap: 'my best lap'. Not the best "
+                    "lap of the session, which is get_session_fastest_lap."
+                )
             if capability == "fuel_range":
                 description += " Also returns current fuel and observed consumption when available."
             if capability.startswith("relative_pace_"):
@@ -457,7 +473,9 @@ class ReadOnlyRaceTools:
                 "opponent position/completed-lap count/signed gap. Select only requested signals. "
                 "Use opponent_position for a specific classified car, otherwise opponent selects "
                 "ahead/behind/leader. No speed/velocity, multi-lap pace trends, driver names, "
-                "damage, weather or car controls. "
+                "forecasts or car controls. "
+                "For damage, engine warnings or tyres use get_car_condition; for track and "
+                "weather get_track_conditions. "
                 "For fresh current position/gaps prefer their dedicated tools.",
                 {
                     "signals": {
@@ -518,11 +536,16 @@ class ReadOnlyRaceTools:
                 ["source", "signal", "operation"],
             )
         )
-        return tools
+        return [*tools, *condition_definitions()]
 
     @staticmethod
     def is_tool(name: str) -> bool:
-        return name in {*CAPABILITY_TOOLS, "read_current_telemetry", "query_telemetry_history"}
+        return name in {
+            *CAPABILITY_TOOLS,
+            *CONDITION_TOOLS,
+            "read_current_telemetry",
+            "query_telemetry_history",
+        }
 
     def _opponent(self, selection: str, position: int | None) -> OpponentState | None:
         if selection not in {"ahead", "behind", "leader"}:
@@ -574,7 +597,16 @@ class ReadOnlyRaceTools:
         try:
             evidence: list[EvidenceItem] = []
             unknowns: list[str] = []
-            if call.name in CAPABILITY_TOOLS:
+            meanings = self.meanings
+            if call.name in CONDITION_TOOLS:
+                evidence, unknowns, condition_meanings = read_condition(
+                    call.name,
+                    call.arguments,
+                    self.memory.latest_context().frame,
+                    self.language,
+                )
+                meanings = {**meanings, **condition_meanings}
+            elif call.name in CAPABILITY_TOOLS:
                 if call.arguments:
                     raise ValueError("calculation takes no arguments")
                 capability = CAPABILITY_TOOLS[call.name]
@@ -737,11 +769,13 @@ class ReadOnlyRaceTools:
                         if history.window_s is not None:
                             evidence.append(self._window_evidence(history.window_s, "current"))
             rendered = tuple(
-                item.model_copy(update={"claim": display_claim(item, self.language)})
+                item
+                if call.name in CONDITION_TOOLS and item.claim
+                else item.model_copy(update={"claim": display_claim(item, self.language)})
                 for item in evidence
             )
             return (
-                reading_message(call, rendered, unknowns, self.meanings),
+                reading_message(call, rendered, unknowns, meanings),
                 rendered,
                 tuple(unknowns),
             )
@@ -885,6 +919,15 @@ def bind_extended(speech: str, evidence: Evidence) -> str:
             speech,
             flags=re.I,
         )
+    for item in evidence:
+        # "45 litres selected" binds its number to a reading that already says "selected".
+        if item.metric == "fuel_to_add" and item.claim:
+            speech = re.sub(
+                re.escape(token(item)) + r"\s+(?:already\s+)?" + item.claim.split()[-1] + r"\b",
+                token(item),
+                speech,
+                flags=re.I,
+            )
     for item in numeric:
         if item.unit == "position":
             speech = speech.replace("P" + token(item), token(item))
@@ -931,6 +974,10 @@ def bind_extended(speech: str, evidence: Evidence) -> str:
     for state, amount in (("direction", "positions_changed"), ("state", "gap_change_rate")):
         if amount in used and state in allowed and state not in used:
             raise LocalIntelligenceError("dialogue_state_reference_required")
+    # The fastest lap is always given with its driver, so a typed name can't stand in for it.
+    pair = {"session_fastest_lap_s", "fastest_driver"}
+    if pair <= allowed and not pair <= used:
+        raise LocalIntelligenceError("dialogue_state_reference_required")
     return speech
 
 

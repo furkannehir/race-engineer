@@ -73,11 +73,27 @@ pit road, distance to the cars ahead and behind, opponent positions and complete
 same-lap race gaps from `CarIdxF2Time`. Opponent `gap_to_player_s` is signed: negative is
 ahead. It is set only when both cars are on the same lap in a race.
 
+The frame also holds grouped readings the driver can ask about. Each has a trap in how
+iRacing reports it:
+
+| Reading | Source | Trap |
+| --- | --- | --- |
+| Damage | `EngineWarnings` repair bits, the repair flag | `PitRepairLeft` and `PitOptRepairLeft` stay zero on track in a damaged car. They are used only as the time left in the pits |
+| Tyre wear | `LFwearL` and the other tread values | Updated only in the pits, and exactly full until the first visit. Replies always date the reading |
+| Tyre compound | `PlayerTireCompound` | An index into the car's own list in `DriverInfo` |
+| Track and weather | `TrackWetness`, `WeatherDeclaredWet`, `Precipitation`, temperatures | Wetness zero means unknown, not dry |
+| Incidents | Incident counts, `IncidentLimit` from the session info | The limit counts the team's points and can be "unlimited" |
+| Gap on track | `CarIdxEstTime`, `CarIdxLapDistPct` | An estimate that restarts at the line, at each class's own pace. Cars in the pits and the pace car don't count |
+| Fastest lap | `CarIdxBestLapTime`, `UserName` | The fastest of all classes. No times at all means unknown, not that nobody has set a lap |
+| Next stop | `PitSvFlags`, `PitSvFuel`, `PitSvTireCompound` | Cleared during a stop, so empty boxes on pit road mean unknown |
+
 A blue flag in a race needs a valid player position and an active opponent with more
 completed laps. Otherwise it fails closed. Outside races the raw blue bit is kept.
 
-Only car indices, numeric user IDs and pace-car markers are kept from driver metadata.
-Names and the raw session YAML never enter contracts, fixtures or recordings.
+Only car indices, numeric user IDs, pace-car markers, class lap estimates and names are kept
+from driver metadata. A name is held in memory only to say who set the fastest lap: it is
+excluded whenever a sample or frame is written out, so names and the raw session YAML never
+enter fixtures or recordings.
 
 ## Automatic calls
 
@@ -105,9 +121,14 @@ question:
 1. **Tool selection.** Ministral picks one read-only tool, or `reply_to_driver` for a social
    reply. Tools cover position and classification, gaps ahead and behind, relative pace and
    catch time, last and best lap times, race progress, fuel range, fuel to finish, history
-   queries and recall of earlier radio readings.
+   queries and recall of earlier radio readings. In a race, gaps ahead and behind are to the
+   car on the same lap. In other sessions they are to the nearest car on track, because the
+   order there follows best laps. Readings that need no calculation are
+   grouped by topic (`intelligence/condition_tools.py`): car condition, track conditions,
+   incidents, the selected pit service and the fastest lap of the session.
 2. **Wording.** Python runs the tool against telemetry memory and returns facts. Ministral
-   writes a short reply from them.
+   writes a short reply from them. The fastest lap is spoken without this step, always as
+   the lap and its driver.
 
 The reply check binds every number, unit and verdict in the draft to the tool's facts. One
 repair is allowed. Python owns all race arithmetic; the model never calculates.
@@ -188,7 +209,8 @@ Machine-local PTT, device and volume settings live in `data/control-panel.json`.
 Microphone audio is never written to disk. Diagnostic logs (`logs/control-panel.jsonl`, or
 `%LOCALAPPDATA%\Pitward\logs`) record timing, routing and reason codes per radio attempt.
 `[privacy] record_radio_text` adds transcripts and replies; `record_raw_telemetry` adds
-evidence values. Full model prompts are never logged.
+evidence values. Either can include the name of the driver with the fastest lap. Full model
+prompts are never logged.
 
 ## Key decisions
 

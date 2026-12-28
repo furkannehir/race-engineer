@@ -8,6 +8,14 @@ from datetime import timedelta
 from pathlib import Path
 
 from race_engineer.conversation.runtime import ConversationServer
+from race_engineer.core.contracts import (
+    CarCondition,
+    FastestLap,
+    Incidents,
+    NextStopService,
+    TrackConditions,
+    TrackGaps,
+)
 from race_engineer.core.enums import RaceFlag, SessionPhase
 from race_engineer.evaluation.system import file_sha256
 from race_engineer.fixtures import load_fixture
@@ -69,6 +77,14 @@ def advance(memory, update, *, builder=None):
                  "session_time_remaining_s", "session_time_total_s"):
         if name in update:
             frame_changes[name] = update[name]
+    for name, model in (
+        ("car", CarCondition), ("track", TrackConditions), ("incidents", Incidents),
+        ("next_stop", NextStopService), ("on_track", TrackGaps),
+    ):
+        if name in update:
+            frame_changes[name] = model.model_validate(update[name])
+    if "fastest_lap" in update:
+        frame_changes["fastest_lap"] = FastestLap.model_validate(update["fastest_lap"])
     if "flags" in update:
         frame_changes["flags"] = tuple(RaceFlag(value) for value in update["flags"])
     if "session_phase" in update:
@@ -106,6 +122,7 @@ async def evaluate(args):
                ROOT / "scripts/lfm3_dialogue.py", ROOT / "src/race_engineer/core/intelligence.py",
                ROOT / "src/race_engineer/intelligence/grounding.py",
                ROOT / "src/race_engineer/intelligence/capabilities.py",
+               ROOT / "src/race_engineer/intelligence/condition_tools.py",
                ROOT / "src/race_engineer/intelligence/race_progress.py",
                ROOT / "src/race_engineer/language/lap_times.py",
                ROOT / "src/race_engineer/core/contracts.py",

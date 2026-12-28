@@ -1,23 +1,36 @@
 """Thin pyirsdk wrapper that owns shared-memory access and session-metadata filtering."""
 
 import importlib
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from time import perf_counter
-from typing import Any, Protocol, cast
+from typing import Any, Literal, Protocol, cast
 
 from race_engineer.telemetry.iracing.raw import IracingDriverMetadata, IracingRawSample
 
 Clock = Callable[[], datetime]
 MonotonicClock = Callable[[], float]
 
+# Tread left across each tyre: front left, front right, rear left, rear right.
+TREAD_VARIABLES = tuple(
+    f"{tyre}wear{zone}" for tyre in ("LF", "RF", "LR", "RR") for zone in ("L", "M", "R")
+)
+
 SELECTED_VARIABLES = (
+    "AirTemp",
     "CarDistAhead",
     "CarDistBehind",
+    "CarIdxBestLapTime",
+    "CarIdxEstTime",
     "CarIdxF2Time",
     "CarIdxLapCompleted",
+    "CarIdxLapDistPct",
+    "CarIdxOnPitRoad",
     "CarIdxPosition",
+    "CarIdxTrackSurface",
+    "EngineWarnings",
     "FuelLevel",
     "IsReplayPlaying",
     "Lap",
@@ -25,8 +38,17 @@ SELECTED_VARIABLES = (
     "LapLastLapTime",
     "LapBestLapTime",
     "OnPitRoad",
+    "PitOptRepairLeft",
+    "PitRepairLeft",
+    "PitSvFlags",
+    "PitSvFuel",
+    "PitSvTireCompound",
     "PlayerCarIdx",
+    "PlayerCarMyIncidentCount",
     "PlayerCarPosition",
+    "PlayerCarTeamIncidentCount",
+    "PlayerTireCompound",
+    "Precipitation",
     "SessionFlags",
     "SessionNum",
     "SessionState",
@@ -38,6 +60,10 @@ SELECTED_VARIABLES = (
     "SessionTimeTotal",
     "SessionUniqueID",
     "Speed",
+    "TrackTempCrew",
+    "TrackWetness",
+    "WeatherDeclaredWet",
+    *TREAD_VARIABLES,
 )
 
 
@@ -102,6 +128,44 @@ def _float_tuple(value: object) -> tuple[float, ...]:
     )
 
 
+def _bool_tuple(value: object) -> tuple[bool, ...]:
+    if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
+        return ()
+    return tuple(bool(item) for item in value)
+
+
+def _spoken_name(value: object) -> str | None:
+    """A name fit to be read out: iRacing numbers repeated names ("John Smith4")."""
+    if not isinstance(value, str):
+        return None
+    words = re.sub(r"[^\w\s.'-]|[\d_]", "", value).split()
+    return " ".join(words)[:60].strip() or None
+
+
+def _tyre_compound_names(driver_info: object) -> tuple[str, ...]:
+    """Each car lists its own compounds; the telemetry gives only an index into them."""
+    tyres = driver_info.get("DriverTires") if isinstance(driver_info, Mapping) else None
+    if not isinstance(tyres, Sequence):
+        return ()
+    names: dict[int, str] = {}
+    for tyre in tyres:
+        if isinstance(tyre, Mapping):
+            index = _optional_int(tyre.get("TireIndex"))
+            name = tyre.get("TireCompoundType")
+            if index is not None and isinstance(name, str):
+                names[index] = name
+    return tuple(names.get(index, "") for index in range(max(names, default=-1) + 1))
+
+
+def _incident_limit(weekend_info: object) -> int | Literal["unlimited"] | None:
+    options = weekend_info.get("WeekendOptions") if isinstance(weekend_info, Mapping) else None
+    limit = options.get("IncidentLimit") if isinstance(options, Mapping) else None
+    if limit == "unlimited":
+        return "unlimited"
+    count = _optional_int(limit)
+    return count if count is not None and count > 0 else None
+
+
 class PyIrSdkSource:
     """Reads one internally consistent sample from iRacing's Windows memory map."""
 
@@ -122,6 +186,8 @@ class PyIrSdkSource:
         self._metadata_update: int | None = None
         self._drivers: tuple[IracingDriverMetadata, ...] = ()
         self._session_types: dict[int, str] = {}
+        self._tyre_compound_names: tuple[str, ...] = ()
+        self._incident_limit: int | Literal["unlimited"] | None = None
 
     def connect(self) -> bool:
         return bool(self._sdk.startup())
@@ -150,13 +216,18 @@ class PyIrSdkSource:
                     if car_idx is None or car_idx < 0:
                         continue
                     user_id = _optional_int(raw_driver.get("UserID"))
+                    lap = _optional_float(raw_driver.get("CarClassEstLapTime"))
                     drivers.append(
                         IracingDriverMetadata(
                             car_idx=car_idx,
                             user_id=user_id if user_id is not None and user_id >= 0 else None,
                             is_pace_car=bool(raw_driver.get("CarIsPaceCar", 0)),
+                            name=_spoken_name(raw_driver.get("UserName")),
+                            class_lap_s=lap if lap is not None and lap > 0 else None,
                         )
                     )
+
+        compounds = _tyre_compound_names(driver_info)
 
         session_types: dict[int, str] = {}
         session_info = self._sdk["SessionInfo"]
@@ -173,6 +244,8 @@ class PyIrSdkSource:
 
         self._drivers = tuple(sorted(drivers, key=lambda driver: driver.car_idx))
         self._session_types = session_types
+        self._tyre_compound_names = compounds
+        self._incident_limit = _incident_limit(self._sdk["WeekendInfo"])
         self._metadata_update = update
         return True
 
@@ -217,11 +290,37 @@ class PyIrSdkSource:
             speed_mps=_optional_float(values["Speed"]),
             fuel_l=_optional_float(values["FuelLevel"]),
             on_pit_road=_optional_bool(values["OnPitRoad"]),
+            engine_warnings=_optional_int(values["EngineWarnings"]),
+            required_repair_s=_optional_float(values["PitRepairLeft"]),
+            optional_repair_s=_optional_float(values["PitOptRepairLeft"]),
+            tyre_compound=_optional_int(values["PlayerTireCompound"]),
+            tyre_compound_names=self._tyre_compound_names,
+            tyre_tread=tuple(
+                value
+                for name in TREAD_VARIABLES
+                if (value := _optional_float(values[name])) is not None
+            ),
+            track_wetness=_optional_int(values["TrackWetness"]),
+            declared_wet=_optional_bool(values["WeatherDeclaredWet"]),
+            precipitation=_optional_float(values["Precipitation"]),
+            track_temp_c=_optional_float(values["TrackTempCrew"]),
+            air_temp_c=_optional_float(values["AirTemp"]),
+            driver_incidents=_optional_int(values["PlayerCarMyIncidentCount"]),
+            team_incidents=_optional_int(values["PlayerCarTeamIncidentCount"]),
+            incident_limit=self._incident_limit,
+            pit_service_flags=_optional_int(values["PitSvFlags"]),
+            pit_service_fuel_l=_optional_float(values["PitSvFuel"]),
+            pit_service_tyre_compound=_optional_int(values["PitSvTireCompound"]),
             car_ahead_distance_m=_optional_float(values["CarDistAhead"]),
             car_behind_distance_m=_optional_float(values["CarDistBehind"]),
             car_idx_positions=_int_tuple(values["CarIdxPosition"]),
             car_idx_laps_completed=_int_tuple(values["CarIdxLapCompleted"]),
             car_idx_f2_time_s=_float_tuple(values["CarIdxF2Time"]),
+            car_idx_lap_fraction=_float_tuple(values["CarIdxLapDistPct"]),
+            car_idx_best_lap_s=_float_tuple(values["CarIdxBestLapTime"]),
+            car_idx_est_time_s=_float_tuple(values["CarIdxEstTime"]),
+            car_idx_surface=_int_tuple(values["CarIdxTrackSurface"]),
+            car_idx_on_pit_road=_bool_tuple(values["CarIdxOnPitRoad"]),
             drivers=self._drivers,
         )
         total_finished = self._monotonic()

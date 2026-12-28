@@ -281,10 +281,6 @@
         {
           "question": "Who is the driver behind me?",
           "unavailable": true
-        },
-        {
-          "question": "How much damage do we have?",
-          "unavailable": true
         }
       ]
     },

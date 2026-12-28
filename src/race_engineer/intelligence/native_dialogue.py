@@ -461,6 +461,23 @@ class NativeToolDialogue:
             ),
         )
 
+    def read_fact(
+        self, name: str, capability: str, metric: str
+    ) -> tuple[EvidenceItem | None, str | None]:
+        """The one reading behind a position or gap tool, or why there is none."""
+        result = self.capabilities.execute(
+            CapabilityRequest(request_id="dialogue", capability_id=capability)
+        )
+        item = next(
+            (
+                item
+                for item in result.evidence
+                if item.metric == metric and item.kind != "unknown"
+            ),
+            None,
+        )
+        return item, result.unavailable_reason
+
     def _tools(self, calls: Calls) -> ToolResults:
         if len(calls) > 1 or len({c.name for c in calls}) != len(calls):
             raise LocalIntelligenceError("dialogue_invalid_tool_batch")
@@ -484,20 +501,7 @@ class NativeToolDialogue:
             value: Message = {"status": "unavailable"}
             if call.name in _DATA_TOOLS:
                 capability, metric = _DATA_TOOLS[call.name]
-                result = self.capabilities.execute(
-                    CapabilityRequest(
-                        request_id="dialogue",
-                        capability_id=capability,
-                    )
-                )
-                item = next(
-                    (
-                        item
-                        for item in result.evidence
-                        if item.metric == metric and item.kind != "unknown"
-                    ),
-                    None,
-                )
+                item, reason = self.read_fact(call.name, capability, metric)
                 if item is not None:
                     evidence.append(item.model_copy(update={"temporal_scope": "current"}))
                     if metric == "position":
@@ -518,20 +522,25 @@ class NativeToolDialogue:
                         driver_direction = "behind" if car_direction == "ahead" else "ahead"
                         car_relation = "ahead of" if car_direction == "ahead" else "behind"
                         driver_relation = "ahead of" if driver_direction == "ahead" else "behind"
+                        car = (
+                            "car on track"
+                            if item.source_fields[0].startswith("frame.on_track.")
+                            else "same-lap car"
+                        )
                         interval = f"{seconds:g} second" + ("s" if seconds != 1 else "")
                         value = {
                             "status": "available",
                             "verified_statement": (
                                 f"The driver is {interval} {driver_relation} "
-                                f"the nearest same-lap car {car_relation} the driver."
+                                f"the nearest {car} {car_relation} the driver."
                             ),
                             "gap_seconds": seconds,
                             "unit": "seconds",
                             "driver_relative_to_opponent": driver_direction,
                         }
                 else:
-                    unknowns.append(f"{capability}:{result.unavailable_reason}")
-                    value["reason"] = result.unavailable_reason
+                    unknowns.append(f"{capability}:{reason}")
+                    value["reason"] = reason
             else:
                 unknowns.append("requested_analysis_unavailable")
                 value["requested_quantity"] = call.arguments["quantity"]

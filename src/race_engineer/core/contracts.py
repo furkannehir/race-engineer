@@ -31,6 +31,7 @@ from race_engineer.core.enums import (
 
 NonNegativeFloat = Annotated[float, Field(ge=0, allow_inf_nan=False)]
 Confidence = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
+Percent = Annotated[float, Field(ge=0, le=100, allow_inf_nan=False)]
 Priority = Annotated[int, Field(ge=0, le=100)]
 
 
@@ -61,11 +62,84 @@ class PlayerState(ContractModel):
     car_behind_distance_m: NonNegativeFloat | None = None
 
 
+class CarCondition(ContractModel):
+    """What the simulator reports about the player's car. None means not reported."""
+
+    repairs: Literal["none", "optional", "required"] | None = None
+    # Known only in the pits: the simulator leaves them at zero on track, damaged or not.
+    required_repair_s: NonNegativeFloat | None = None
+    optional_repair_s: NonNegativeFloat | None = None
+    engine_warnings: tuple[str, ...] | None = None
+    tyre_compound: str | None = None
+    # Percent of tread left, front left, front right, rear left, rear right. The simulator
+    # measures it only in the pits, so it is as old as the last pit visit.
+    tread_at_last_pit_visit: tuple[Percent, Percent, Percent, Percent] | None = None
+
+
+class TrackConditions(ContractModel):
+    """Track and weather now, never a forecast. None means not reported."""
+
+    wetness: (
+        Literal[
+            "dry",
+            "mostly dry",
+            "very lightly wet",
+            "lightly wet",
+            "moderately wet",
+            "very wet",
+            "extremely wet",
+        ]
+        | None
+    ) = None
+    wet_tyres_allowed: bool | None = None
+    raining: bool | None = None
+    track_temp_c: Annotated[float, Field(allow_inf_nan=False)] | None = None
+    air_temp_c: Annotated[float, Field(allow_inf_nan=False)] | None = None
+
+
+class Incidents(ContractModel):
+    """Incident points this session. The limit counts the whole team's points."""
+
+    driver: int | None = Field(default=None, ge=0)
+    team: int | None = Field(default=None, ge=0)
+    limit: Annotated[int, Field(gt=0)] | Literal["unlimited"] | None = None
+
+
+class NextStopService(ContractModel):
+    """What the driver has ticked for the next stop. Pitward only reads it."""
+
+    fuel_l: NonNegativeFloat = 0
+    # Front left, front right, rear left, rear right.
+    tyres: tuple[bool, bool, bool, bool] = (False, False, False, False)
+    tyre_compound: str | None = None
+    fast_repair: bool = False
+    tearoff: bool = False
+
+
 class OpponentState(ContractModel):
     driver_id: str = Field(min_length=1)
     position: int | None = Field(default=None, ge=1)
     lap_number: int | None = Field(default=None, ge=0)
     gap_to_player_s: float | None = Field(default=None, allow_inf_nan=False)
+
+
+class TrackGaps(ContractModel):
+    """Seconds to the nearest car on the road, whatever its lap or position.
+
+    "clear" means no car within half a lap; None means the simulator did not say.
+    """
+
+    ahead_s: Annotated[float, Field(ge=0, allow_inf_nan=False)] | Literal["clear"] | None = None
+    behind_s: Annotated[float, Field(ge=0, allow_inf_nan=False)] | Literal["clear"] | None = None
+
+
+class FastestLap(ContractModel):
+    """The best lap anyone has set this session."""
+
+    time_s: Annotated[float, Field(gt=0, allow_inf_nan=False)]
+    by_player: bool
+    # Only for the spoken answer: never part of a recording, fixture or log line.
+    driver: str | None = Field(default=None, exclude=True, repr=False)
 
 
 class TelemetryFrame(ContractModel):
@@ -82,6 +156,13 @@ class TelemetryFrame(ContractModel):
     session_time_remaining_s: Annotated[float, Field(ge=0, lt=604800)] | None = None
     session_time_total_s: Annotated[float, Field(gt=0, lt=604800)] | None = None
     player: PlayerState
+    car: CarCondition = CarCondition()
+    track: TrackConditions = TrackConditions()
+    incidents: Incidents = Incidents()
+    next_stop: NextStopService | None = None
+    on_track: TrackGaps = TrackGaps()
+    # "none" means nobody has set a lap yet; None means the simulator did not say.
+    fastest_lap: FastestLap | Literal["none"] | None = None
     opponents: tuple[OpponentState, ...] = ()
     flags: tuple[RaceFlag, ...] = ()
     capabilities: tuple[str, ...] = ()
